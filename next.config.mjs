@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -56,6 +56,28 @@ const nextConfig = {
   images: {
     formats: ['image/avif', 'image/webp'],
     unoptimized: true,
+  },
+  async redirects() {
+    return [
+      {
+        source: '/',
+        has: [{ type: 'query', key: 'product' }],
+        destination: '/boutique',
+        permanent: false,
+      },
+      {
+        source: '/',
+        has: [{ type: 'query', key: 'mode' }],
+        destination: '/boutique',
+        permanent: false,
+      },
+      {
+        source: '/',
+        has: [{ type: 'query', key: 'zone' }],
+        destination: '/boutique',
+        permanent: false,
+      },
+    ];
   },
   async headers() {
     return [

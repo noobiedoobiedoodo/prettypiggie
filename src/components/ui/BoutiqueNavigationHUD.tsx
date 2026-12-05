@@ -248,8 +248,16 @@ export function BoutiqueNavigationHUD({
           </div>
         </div>
 
-        {/* Right Controls: Full Collection, Policies, 3D/2D Mode Switch & Persistent Bag */}
+        {/* Right Controls: Preorder Vaults, Full Collection, Policies, 3D/2D Mode Switch & Persistent Bag */}
         <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 md:gap-2">
+          {/* Batch #1 Preorder Bundles Quick Link */}
+          <Link
+            href="/"
+            className="hidden h-11 items-center gap-1.5 rounded-full border border-rosegold/70 bg-gradient-to-r from-rosegold-light/95 to-piggie-100/95 px-3.5 text-xs font-extrabold text-piggie-950 shadow-pill-float backdrop-blur-md transition hover:brightness-105 active:scale-95 xl:flex"
+          >
+            <span>Preorder Vaults</span>
+          </Link>
+
           {/* Full 110-Product Collection Directory Trigger (Hidden on mobile 2D since 2D has inline Search/Filter bar) */}
           <button
             type="button"

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { CATALOG_RECONCILIATION } from '@/data/boutiqueData';
+import { evaluateBundleQualification } from '@/data/preorderBundles';
 import { validateCartForCheckout } from '@/lib/purchaseGuard';
 import { checkApiRateLimit } from '@/lib/rateLimit';
 import {
@@ -300,17 +301,40 @@ export async function POST(request: Request) {
 
   const verifiedItems = validation.verifiedItems;
 
+  const requestedBundleTierId =
+    typeof body.bundleTierId === 'string' && body.bundleTierId.trim()
+      ? body.bundleTierId.trim()
+      : undefined;
+
+  // Authoritative server-side Preorder Bundle discount verification (never trusts client prices or forged bundle IDs)
+  const qualifiedBundle = requestedBundleTierId
+    ? evaluateBundleQualification(verifiedItems, requestedBundleTierId)
+    : null;
+
   const subtotal = Number(
     verifiedItems
       .reduce((sum, item) => sum + item.price * item.quantity, 0)
       .toFixed(2)
   );
+  const bundleDiscount = qualifiedBundle ? qualifiedBundle.discountAmount : 0;
+  const discountedSubtotal = Number(
+    Math.max(0, subtotal - bundleDiscount).toFixed(2)
+  );
   const shippingCost =
     subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0
       ? 0
       : STANDARD_US_SHIPPING_USD;
-  const total = Number((subtotal + shippingCost).toFixed(2));
+  const total = Number((discountedSubtotal + shippingCost).toFixed(2));
   const orderReference = `PP-${Math.floor(100000 + Math.random() * 900000)}`;
+  const bundleApplied = qualifiedBundle
+    ? {
+        tierId: qualifiedBundle.tier.id,
+        tierName: qualifiedBundle.tier.name,
+        discountCode: qualifiedBundle.discountCode,
+        discountPercent: qualifiedBundle.discountPercent,
+        discountAmount: qualifiedBundle.discountAmount,
+      }
+    : null;
 
   // 4. Live Shopify Storefront API cartCreate (resolves REAL numeric Variant GIDs + live Shopify stock)
   const shopify = getServerShopifyConfig();
@@ -378,6 +402,14 @@ export async function POST(request: Request) {
         );
       }
 
+      if (bundleApplied) {
+        cartAttributes.push(
+          { key: 'Preorder_Batch', value: 'Batch_1' },
+          { key: 'Preorder_Bundle_Tier', value: bundleApplied.tierId },
+          { key: 'Preorder_Discount_Code', value: bundleApplied.discountCode }
+        );
+      }
+
       const cartInput: Record<string, unknown> = {
         lines,
         buyerIdentity: {
@@ -385,6 +417,9 @@ export async function POST(request: Request) {
           ...(cleanEmail ? { email: cleanEmail } : {}),
         },
         attributes: cartAttributes,
+        ...(bundleApplied
+          ? { discountCodes: [bundleApplied.discountCode] }
+          : {}),
       };
 
       const endpoint = `https://${shopify.domain}/api/${SHOPIFY_API_VERSION}/graphql.json`;
@@ -434,8 +469,15 @@ export async function POST(request: Request) {
             orderReference,
             guestEmail: cleanEmail,
             marketingConsentRecorded: marketingOptIn,
+            bundleApplied,
             verifiedItems,
-            totals: { subtotal, shippingCost, total, currency: 'USD' },
+            totals: {
+              subtotal,
+              bundleDiscount,
+              shippingCost,
+              total,
+              currency: 'USD',
+            },
           });
         }
 
@@ -480,8 +522,15 @@ export async function POST(request: Request) {
     guestEmail: cleanEmail,
     marketingConsentRecorded: marketingOptIn,
     marketingConsentTimestampUtc: marketingOptIn ? consentTimestampUtc : null,
+    bundleApplied,
     verifiedItems,
-    totals: { subtotal, shippingCost, total, currency: 'USD' },
+    totals: {
+      subtotal,
+      bundleDiscount,
+      shippingCost,
+      total,
+      currency: 'USD',
+    },
     notice:
       'SANDBOX PREVIEW ONLY: Live Shopify Storefront credentials are not configured. No real payment, order, or shipment was created.',
   });

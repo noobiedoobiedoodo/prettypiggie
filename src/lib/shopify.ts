@@ -35,6 +35,14 @@ export class PurchaseLockError extends Error {
   }
 }
 
+export interface AppliedBundleSummary {
+  tierId: string;
+  tierName: string;
+  discountCode: string;
+  discountPercent: number;
+  discountAmount: number;
+}
+
 export interface CheckoutSessionResult {
   mode: 'shopify-live' | 'shopify-preview';
   isSimulatedPreview: boolean;
@@ -43,6 +51,14 @@ export interface CheckoutSessionResult {
   orderReference: string;
   guestEmail?: string;
   marketingConsentRecorded?: boolean;
+  bundleApplied?: AppliedBundleSummary | null;
+  totals?: {
+    subtotal: number;
+    bundleDiscount?: number;
+    shippingCost: number;
+    total: number;
+    currency: string;
+  };
   notice?: string;
 }
 
@@ -54,7 +70,8 @@ export interface CheckoutSessionResult {
 export async function initiateShopifyCheckout(
   items: CartItem[],
   guestEmail?: string,
-  marketingOptIn = false
+  marketingOptIn = false,
+  bundleTierId?: string | null
 ): Promise<CheckoutSessionResult> {
   const localValidation = validateCartForCheckout(items);
   if (!localValidation.ok) {
@@ -91,6 +108,7 @@ export async function initiateShopifyCheckout(
       guestEmail: cleanEmail,
       marketingOptIn: Boolean(marketingOptIn),
       shippingCountry: 'US',
+      ...(bundleTierId ? { bundleTierId } : {}),
     }),
   });
 
@@ -105,6 +123,14 @@ export async function initiateShopifyCheckout(
     orderReference?: string;
     guestEmail?: string;
     marketingConsentRecorded?: boolean;
+    bundleApplied?: AppliedBundleSummary | null;
+    totals?: {
+      subtotal: number;
+      bundleDiscount?: number;
+      shippingCost: number;
+      total: number;
+      currency: string;
+    };
     notice?: string;
   };
 
@@ -125,6 +151,8 @@ export async function initiateShopifyCheckout(
     orderReference: payload.orderReference || 'PP-PREVIEW',
     guestEmail: payload.guestEmail,
     marketingConsentRecorded: Boolean(payload.marketingConsentRecorded),
+    bundleApplied: payload.bundleApplied ?? null,
+    totals: payload.totals,
     notice: payload.notice,
   };
 }

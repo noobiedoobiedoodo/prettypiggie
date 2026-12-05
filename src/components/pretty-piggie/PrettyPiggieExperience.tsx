@@ -15,7 +15,6 @@ import {
   Check,
   Copy,
   Download,
-  ExternalLink,
   Link2,
   RefreshCw,
   RotateCcw,
@@ -56,6 +55,10 @@ import {
 import { ARKitBlendshapeMap } from '@/pretty-piggie/character/MorphController';
 import { PiggieFaceTracker } from '@/pretty-piggie/tracking/FaceTracker';
 import {
+  decodeUploadedFileToCanvas,
+  sampleSelfieAppearance,
+} from '@/pretty-piggie/tracking/SelfieAppearanceSampler';
+import {
   MAKEUP_COLLECTION_PRESETS,
   getMakeupPreset,
 } from '@/pretty-piggie/makeup/MakeupPresets';
@@ -66,7 +69,6 @@ import {
 } from '@/pretty-piggie/camera/CameraController';
 import {
   ExportedPiggieCreation,
-  PiggieSocialFormat,
   exportBrandedPiggiePng,
 } from '@/pretty-piggie/capture/ImageCapture';
 import {
@@ -108,7 +110,9 @@ type CustomizeTab = 'makeup' | 'hair-skin' | 'accessories' | 'face-fit';
 function loadDecodedImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('Could not decode selected photo'));
     img.src = src;
@@ -153,8 +157,9 @@ export function PrettyPiggieExperience() {
     '9:16': ExportedPiggieCreation | null;
     '1:1': ExportedPiggieCreation | null;
   }>({ '9:16': null, '1:1': null });
-  const [activeExportFormat, setActiveExportFormat] =
-    useState<PiggieSocialFormat>('9:16');
+  const [activeExportFormat, setActiveExportFormat] = useState<'9:16' | '1:1'>(
+    '9:16'
+  );
   const [revealViewMode, setRevealViewMode] = useState<'branded' | 'compare'>(
     'branded'
   );
@@ -263,11 +268,33 @@ export function PrettyPiggieExperience() {
 
       try {
         const img = await loadDecodedImage(dataUrl);
+        const scratch = getPrivacyGuard().createScratchCanvas(
+          Math.max(180, Math.min(720, img.naturalWidth)),
+          Math.max(180, Math.min(720, img.naturalHeight))
+        );
+        const sScale = Math.min(
+          1,
+          720 / Math.max(img.naturalWidth, img.naturalHeight, 1)
+        );
+        scratch.width = Math.max(180, Math.round(img.naturalWidth * sScale));
+        scratch.height = Math.max(180, Math.round(img.naturalHeight * sScale));
+        const sCtx = scratch.getContext('2d', { willReadFrequently: true });
+        if (sCtx) {
+          sCtx.fillStyle = '#FFFFFF';
+          sCtx.fillRect(0, 0, scratch.width, scratch.height);
+          sCtx.drawImage(img, 0, 0, scratch.width, scratch.height);
+        }
+
         if (!faceTrackerRef.current) {
           faceTrackerRef.current = new PiggieFaceTracker();
         }
         const { extraction, delegate } =
-          await faceTrackerRef.current.analyzeImage(img);
+          await faceTrackerRef.current.analyzeImage(scratch);
+        const appearance = sampleSelfieAppearance(
+          scratch,
+          extraction.valid ? extraction : null
+        );
+        getPrivacyGuard().releaseCanvas(scratch);
 
         if (!extraction.valid) {
           trackPiggieEvent('face_tracking_failed', telemetryCtx, {
@@ -275,18 +302,18 @@ export function PrettyPiggieExperience() {
             delegate,
           });
           setTrackingBanner(
-            'No clear face was detected in that photo — try brighter front lighting, or customize your Pretty Piggie manually below!'
+            `Matched ${appearance.skinToneLabel} complexion, ${appearance.hairColorLabel} hair & ${appearance.eyeColorLabel} eyes locally — fine-tune Face Fit below!`
           );
           const fallbackParams = createDefaultCharacterParameters(
-            params.collectionId
+            appearance.recommendedCollectionId
           );
-          setParams((prev) => ({
+          setParams({
             ...fallbackParams,
-            skinToneId: prev.skinToneId,
-            hairstyleId: prev.hairstyleId,
-            hairColorId: prev.hairColorId,
-            eyeColorId: prev.eyeColorId,
-          }));
+            skinToneId: appearance.skinToneId,
+            hairstyleId: appearance.hairstyleId,
+            hairColorId: appearance.hairColorId,
+            eyeColorId: appearance.eyeColorId,
+          });
           setCapturedBlendshapes(null);
         } else {
           if (extraction.additionalFacesDetected) {
@@ -297,16 +324,20 @@ export function PrettyPiggieExperience() {
               errorCode: 'MULTI_FACE',
               faceCount: extraction.faceCount,
             });
+          } else {
+            setTrackingBanner(
+              `Matched your facial proportions, ${appearance.skinToneLabel} complexion & ${appearance.hairColorLabel} hair locally!`
+            );
           }
 
           const personalized = transformFaceToPiggie(
             extraction,
-            params.collectionId,
+            appearance.recommendedCollectionId,
             {
-              skinToneId: params.skinToneId,
-              hairstyleId: params.hairstyleId,
-              hairColorId: params.hairColorId,
-              eyeColorId: params.eyeColorId,
+              skinToneId: appearance.skinToneId,
+              hairstyleId: appearance.hairstyleId,
+              hairColorId: appearance.hairColorId,
+              eyeColorId: appearance.eyeColorId,
             }
           );
           setParams(personalized);
@@ -325,9 +356,33 @@ export function PrettyPiggieExperience() {
         trackPiggieEvent('face_tracking_failed', telemetryCtx, {
           errorCode: 'TRACKER_ERROR',
         });
-        setTrackingBanner(
-          'Local landmark analyzer encountered a device limit — initialized signature proportions with full manual Face Fit controls below.'
-        );
+        try {
+          const img = await loadDecodedImage(dataUrl);
+          const fallbackCanvas = getPrivacyGuard().createScratchCanvas(480, 480);
+          const ctx = fallbackCanvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, 480, 480);
+            const sampled = sampleSelfieAppearance(fallbackCanvas, null);
+            const preset = createDefaultCharacterParameters(
+              sampled.recommendedCollectionId
+            );
+            setParams({
+              ...preset,
+              skinToneId: sampled.skinToneId,
+              hairColorId: sampled.hairColorId,
+              hairstyleId: sampled.hairstyleId,
+              eyeColorId: sampled.eyeColorId,
+            });
+            setTrackingBanner(
+              `Matched ${sampled.skinToneLabel} complexion & ${sampled.hairColorLabel} hair locally — adjust Face Fit anytime below!`
+            );
+          }
+          getPrivacyGuard().releaseCanvas(fallbackCanvas);
+        } catch {
+          setTrackingBanner(
+            'Local landmark analyzer encountered a device limit — initialized signature proportions with full manual Face Fit controls below.'
+          );
+        }
       }
 
       // Satisfying transformation reveal beat (instant if reduced-motion)
@@ -338,48 +393,30 @@ export function PrettyPiggieExperience() {
       }
       setScreen('customize');
     },
-    [capability.prefersReducedMotion, params, telemetryCtx]
+    [capability.prefersReducedMotion, getPrivacyGuard, telemetryCtx]
   );
 
   const handleFileChosen = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = '';
-      if (!file || !file.type.startsWith('image/')) {
+      if (!file) return;
+      if (file.type && !file.type.startsWith('image/')) {
         showToast('Please select a JPEG, PNG, or WebP portrait image.');
         return;
       }
 
       const guard = getPrivacyGuard();
-      const objUrl = URL.createObjectURL(file);
-      guard.registerObjectUrl(objUrl);
-
       try {
-        const img = await loadDecodedImage(objUrl);
-        const maxEdge = 1080;
-        const scale = Math.min(
-          1,
-          maxEdge / Math.max(img.naturalWidth, img.naturalHeight, 1)
+        const { canvas, previewDataUrl } = await decodeUploadedFileToCanvas(
+          file,
+          960
         );
-        const w = Math.max(256, Math.round(img.naturalWidth * scale));
-        const h = Math.max(256, Math.round(img.naturalHeight * scale));
-        const scratch = guard.createScratchCanvas(w, h);
-        scratch.width = w;
-        scratch.height = h;
-        const ctx = scratch.getContext('2d');
-        if (!ctx) throw new Error('Canvas unavailable');
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        const cleanDataUrl = scratch.toDataURL('image/jpeg', 0.9);
-        guard.releaseCanvas(scratch);
-
+        guard.releaseCanvas(canvas);
         trackPiggieEvent('selfie_uploaded', telemetryCtx, { source: 'upload' });
-        await processPortraitDataUrl(cleanDataUrl, 'upload');
+        await processPortraitDataUrl(previewDataUrl, 'upload');
       } catch {
-        showToast('Could not read that photo. Please try another portrait.');
-      } finally {
-        guard.revokeObjectUrl(objUrl);
+        showToast('Could not read that photo. Please try a JPG or PNG selfie.');
       }
     },
     [getPrivacyGuard, processPortraitDataUrl, showToast, telemetryCtx]
@@ -615,7 +652,7 @@ export function PrettyPiggieExperience() {
           className="flex min-h-[44px] items-center gap-1.5 rounded-full border border-piggie-200 bg-white px-3.5 text-xs font-bold text-piggie-950 shadow-sm transition hover:bg-piggie-50 active:scale-95"
         >
           <ArrowLeft className="h-4 w-4 text-piggie-700" />
-          <span>Boutique</span>
+          <span>Preorder Vaults</span>
         </Link>
 
         <div className="flex min-w-0 items-center gap-2">
@@ -635,12 +672,11 @@ export function PrettyPiggieExperience() {
         </div>
 
         <Link
-          href="/makeover-studio"
-          className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-piggie-200 bg-white px-3 text-[11px] font-bold text-piggie-800 shadow-sm transition hover:bg-piggie-100 active:scale-95"
+          href="/#bundle-studio"
+          className="btn-luxury-sheen flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-piggie-950 px-3.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-piggie-800 active:scale-95"
         >
-          <Sparkles className="h-3.5 w-3.5 text-piggie-600" />
-          <span className="hidden sm:inline">AI Cartoon Mode</span>
-          <span className="sm:hidden">AI Mode</span>
+          <ShoppingBag className="h-3.5 w-3.5 text-rosegold-light" />
+          <span>Order Vault</span>
         </Link>
       </header>
 
@@ -681,6 +717,7 @@ export function PrettyPiggieExperience() {
                   forceCanvas2D={forceCanvas2D}
                   dpr={capability.dpr}
                   prefersReducedMotion={capability.prefersReducedMotion}
+                  stageHandleRef={stageHandleRef}
                   onFallbackActivated={() =>
                     trackPiggieEvent(
                       'renderer_fallback_activated',
@@ -731,21 +768,32 @@ export function PrettyPiggieExperience() {
                   <div className="mt-5 space-y-2.5">
                     <button
                       type="button"
-                      onClick={() => setScreen('camera')}
+                      onClick={() => setScreen('customize')}
                       className="btn-luxury-sheen flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-piggie-950 via-piggie-800 to-piggie-950 px-5 text-sm font-extrabold uppercase tracking-wider text-white shadow-lg transition active:scale-98"
                     >
-                      <Camera className="h-4 w-4 text-rosegold-light" />
-                      <span>CREATE MY PIGGIE</span>
+                      <Sliders className="h-4 w-4 text-rosegold-light" />
+                      <span>CUSTOMIZE MY GLAM AVATAR</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => uploadInputRef.current?.click()}
-                      className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border-2 border-piggie-300 bg-piggie-50/70 px-5 text-xs font-extrabold uppercase tracking-wider text-piggie-950 transition hover:bg-piggie-100 active:scale-98"
-                    >
-                      <Upload className="h-4 w-4 text-piggie-700" />
-                      <span>UPLOAD A SELFIE</span>
-                    </button>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setScreen('camera')}
+                        className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border-2 border-piggie-300 bg-white px-4 text-xs font-extrabold uppercase tracking-wider text-piggie-950 transition hover:bg-piggie-50 active:scale-98"
+                      >
+                        <Camera className="h-4 w-4 text-piggie-700" />
+                        <span>LIVE CAMERA</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => uploadInputRef.current?.click()}
+                        className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border-2 border-piggie-300 bg-piggie-50/70 px-4 text-xs font-extrabold uppercase tracking-wider text-piggie-950 transition hover:bg-piggie-100 active:scale-98"
+                      >
+                        <Upload className="h-4 w-4 text-piggie-700" />
+                        <span>UPLOAD SELFIE</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1595,7 +1643,7 @@ export function PrettyPiggieExperience() {
                     {eligiblePairedProducts.map((prod) => (
                       <Link
                         key={prod.id}
-                        href={`/?product=${encodeURIComponent(prod.handle)}`}
+                        href="/#bundle-studio"
                         className="flex flex-col items-center rounded-2xl border border-piggie-100 bg-white p-2 text-center shadow-sm transition hover:border-piggie-300 active:scale-95"
                       >
                         {prod.primaryImage && (
@@ -1640,25 +1688,17 @@ export function PrettyPiggieExperience() {
           </div>
         )}
 
-        {/* Footer Dual-Mode & Storefront Links */}
+        {/* Footer Preorder Links */}
         <footer className="mt-6 flex flex-wrap items-center justify-center gap-3 text-center text-[11px] text-piggie-700">
           <Link href="/" className="font-bold underline hover:text-piggie-950">
-            3D Makeup Boutique
+            Preorder Vaults
           </Link>
           <span>•</span>
           <Link
-            href="/?mode=2d"
+            href="/#bundle-studio"
             className="font-bold underline hover:text-piggie-950"
           >
-            Shop 2D Catalogue
-          </Link>
-          <span>•</span>
-          <Link
-            href="/makeover-studio"
-            className="inline-flex items-center gap-1 font-bold underline hover:text-piggie-950"
-          >
-            <span>Optional AI Photoreal Cartoon Studio</span>
-            <ExternalLink className="h-3 w-3" />
+            Customize Your Bundle
           </Link>
           <span>•</span>
           <span className="inline-flex items-center gap-1 text-piggie-600">

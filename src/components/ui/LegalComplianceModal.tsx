@@ -331,9 +331,11 @@ export function LegalComplianceModal({
               </h3>
               <ul className="list-disc space-y-1.5 pl-5">
                 <li>
-                  <strong>Instant 2D Catalog Mode:</strong> Switch between the
-                  3D Virtual Showroom and the full 2D Catalog at any time via
-                  the top header or <code>/?mode=2d</code>.
+                  <strong>Instant 2D &amp; Calm Motion Controls:</strong> All
+                  preorder vaults, shade pickers, and the Glam Avatar studio run
+                  natively in accessible 2D mode, with a one-tap{' '}
+                  <strong>Calm Art</strong> toggle in the header to pause
+                  background animation at any time.
                 </li>
                 <li>
                   <strong>Reduced Motion & Context Recovery:</strong> Respects{' '}

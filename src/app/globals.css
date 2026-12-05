@@ -102,13 +102,54 @@ body {
   transform: translateX(115%);
 }
 
+/* Rose-gold luxury foil gradient text for hero editorial accent */
+.text-rosegold-foil {
+  background: linear-gradient(
+    110deg,
+    #8c244b 0%,
+    #c84673 28%,
+    #df648f 48%,
+    #d38b78 72%,
+    #8c244b 100%
+  );
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Soft porcelain atelier radial backdrop used across the 2D preorder stage */
+.atelier-porcelain-bg {
+  background-color: #fff7fa;
+  background-image:
+    radial-gradient(
+      900px circle at 12% 6%,
+      rgba(249, 213, 225, 0.72),
+      transparent 58%
+    ),
+    radial-gradient(
+      760px circle at 88% 12%,
+      rgba(248, 227, 216, 0.75),
+      transparent 56%
+    ),
+    radial-gradient(
+      1100px circle at 50% 48%,
+      rgba(255, 248, 250, 0.92),
+      transparent 72%
+    );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn-luxury-sheen::after {
     display: none;
   }
   .animate-sheet-up,
   .animate-drawer-in,
-  .animate-toast-pop {
+  .animate-toast-pop,
+  .animate-marquee-scroll,
+  .animate-float-slow,
+  .animate-foil-shimmer,
+  .animate-hotspot-ping {
     animation: none !important;
   }
 }

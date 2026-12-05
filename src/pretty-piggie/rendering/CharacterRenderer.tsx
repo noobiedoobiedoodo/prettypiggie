@@ -1,21 +1,31 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CharacterParameters } from '../character/CharacterParameters';
 import { ARKitBlendshapeMap } from '../character/MorphController';
 import { PiggieCharacter } from '../character/PiggieCharacter';
+import { PiggieStyleExtras } from '../character/StyleExtras';
 import { getMakeupPreset } from '../makeup/MakeupPresets';
 import { renderPrettyPiggie2DFallback } from './CanvasFallback';
 
+export interface LayeredPiggieSnapshots {
+  fullDataUrl: string;
+  backdropDataUrl: string;
+  characterDataUrl: string;
+}
+
 export interface CharacterStageHandle {
   captureSnapshotDataUrl: () => string | null;
+  captureLayeredSnapshots: () => LayeredPiggieSnapshots | null;
   activeRenderer: 'webgl' | 'canvas2d';
 }
 
 interface CharacterRendererProps {
   params: CharacterParameters;
+  extras?: PiggieStyleExtras;
+  revealTriggerKey?: number;
   capturedBlendshapes?: ARKitBlendshapeMap | null;
   blendshapesRef?: React.RefObject<ARKitBlendshapeMap | null>;
   supportsWebGL: boolean;
@@ -24,6 +34,29 @@ interface CharacterRendererProps {
   prefersReducedMotion?: boolean;
   stageHandleRef?: React.MutableRefObject<CharacterStageHandle | null>;
   onFallbackActivated?: (reason: string) => void;
+}
+
+class WebGLStageErrorBoundary extends Component<
+  { onError: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { onError: () => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
 }
 
 function disposeSceneResources(scene: THREE.Scene) {
@@ -43,6 +76,8 @@ function disposeSceneResources(scene: THREE.Scene) {
 
 export function CharacterRenderer({
   params,
+  extras,
+  revealTriggerKey = 0,
   capturedBlendshapes,
   blendshapesRef,
   supportsWebGL,
@@ -58,34 +93,135 @@ export function CharacterRenderer({
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneCleanupRef = useRef<(() => void) | null>(null);
+  const revealStartMsRef = useRef<number>(0);
 
   const makeup = getMakeupPreset(params.collectionId);
 
-  // Render 2D Illustrated Fallback whenever active or params change
+  // Trigger a 1.1s Magic Glitter Reveal Flash whenever selfie transforms or user taps Surprise Me
+  useEffect(() => {
+    if (revealTriggerKey > 0 && !prefersReducedMotion) {
+      revealStartMsRef.current = performance.now();
+    }
+  }, [revealTriggerKey, prefersReducedMotion]);
+
+  // 60fps Live Animated Glossy Fashion-Doll Loop (blinking, breathing, ear wiggle, sparkles, magic flash)
   useEffect(() => {
     if (!use2DFallback || !fallbackCanvasRef.current) return;
-    renderPrettyPiggie2DFallback(fallbackCanvasRef.current, params, 768);
-  }, [use2DFallback, params]);
+    const canvas = fallbackCanvasRef.current;
+
+    if (prefersReducedMotion) {
+      renderPrettyPiggie2DFallback(canvas, params, 768, extras, {
+        timeSec: 0,
+        blinkAmount: 0,
+        revealFlash: 0,
+      });
+      return;
+    }
+
+    let rafId = 0;
+    const startMs = performance.now();
+
+    const frame = (nowMs: number) => {
+      if (!document.hidden) {
+        const elapsedSec = (nowMs - startMs) / 1000;
+        // Natural blink cycle every ~3.8 seconds lasting ~180ms
+        const cycle = elapsedSec % 3.8;
+        let blinkAmount = 0;
+        if (cycle > 3.55 && cycle < 3.74) {
+          blinkAmount = Math.sin(((cycle - 3.55) / 0.19) * Math.PI);
+        }
+
+        let revealFlash = 0;
+        if (revealStartMsRef.current > 0) {
+          const dtReveal = (nowMs - revealStartMsRef.current) / 1050;
+          if (dtReveal >= 0 && dtReveal < 1) {
+            revealFlash = Math.pow(1 - dtReveal, 1.8);
+          } else if (dtReveal >= 1) {
+            revealStartMsRef.current = 0;
+          }
+        }
+
+        renderPrettyPiggie2DFallback(canvas, params, 768, extras, {
+          timeSec: elapsedSec,
+          blinkAmount,
+          revealFlash,
+        });
+      }
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, [use2DFallback, params, extras, prefersReducedMotion]);
 
   const captureSnapshotDataUrl = useCallback((): string | null => {
     try {
-      if (use2DFallback && fallbackCanvasRef.current) {
-        renderPrettyPiggie2DFallback(fallbackCanvasRef.current, params, 1024);
-        return fallbackCanvasRef.current.toDataURL('image/png');
+      if (use2DFallback) {
+        // Render dedicated crisp 1024x1024 eyes-wide-open portrait for HD magazine poster export
+        const offscreen = document.createElement('canvas');
+        renderPrettyPiggie2DFallback(offscreen, params, 1024, extras, {
+          timeSec: 0.5,
+          blinkAmount: 0,
+          revealFlash: 0,
+        });
+        return offscreen.toDataURL('image/png');
       }
       if (glCanvasRef.current) {
         return glCanvasRef.current.toDataURL('image/png');
       }
-      return null;
+      const offscreen = document.createElement('canvas');
+      renderPrettyPiggie2DFallback(offscreen, params, 1024, extras, {
+        timeSec: 0.5,
+        blinkAmount: 0,
+        revealFlash: 0,
+      });
+      return offscreen.toDataURL('image/png');
     } catch {
       return null;
     }
-  }, [use2DFallback, params]);
+  }, [use2DFallback, params, extras]);
+
+  const captureLayeredSnapshots = useCallback((): LayeredPiggieSnapshots | null => {
+    try {
+      const staticAnim = { timeSec: 0.5, blinkAmount: 0, revealFlash: 0 };
+      const fullCanvas = document.createElement('canvas');
+      renderPrettyPiggie2DFallback(fullCanvas, params, 1024, extras, staticAnim, 'full');
+
+      const backdropCanvas = document.createElement('canvas');
+      renderPrettyPiggie2DFallback(
+        backdropCanvas,
+        params,
+        1024,
+        extras,
+        staticAnim,
+        'backdrop-only'
+      );
+
+      const charCanvas = document.createElement('canvas');
+      renderPrettyPiggie2DFallback(
+        charCanvas,
+        params,
+        1024,
+        extras,
+        staticAnim,
+        'character-only'
+      );
+
+      return {
+        fullDataUrl: fullCanvas.toDataURL('image/png'),
+        backdropDataUrl: backdropCanvas.toDataURL('image/png'),
+        characterDataUrl: charCanvas.toDataURL('image/png'),
+      };
+    } catch {
+      return null;
+    }
+  }, [params, extras]);
 
   useEffect(() => {
     if (!stageHandleRef) return;
     stageHandleRef.current = {
       captureSnapshotDataUrl,
+      captureLayeredSnapshots,
       activeRenderer: use2DFallback ? 'canvas2d' : 'webgl',
     };
     return () => {
@@ -93,9 +229,9 @@ export function CharacterRenderer({
         stageHandleRef.current = null;
       }
     };
-  }, [stageHandleRef, captureSnapshotDataUrl, use2DFallback]);
+  }, [stageHandleRef, captureSnapshotDataUrl, captureLayeredSnapshots, use2DFallback]);
 
-  // Mandatory Correction #12: Release WebGL listeners & GPU scene resources on unmount
+  // Release WebGL listeners & GPU scene resources on unmount
   useEffect(() => {
     return () => {
       sceneCleanupRef.current?.();
@@ -114,12 +250,9 @@ export function CharacterRenderer({
       >
         <canvas
           ref={fallbackCanvasRef}
-          aria-label="Pretty Piggie 2D illustrated character"
-          className="h-full max-h-[420px] w-auto max-w-full object-contain"
+          aria-label="Pretty Piggie live animated glossy fashion doll"
+          className="h-full w-full object-contain"
         />
-        <span className="pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-piggie-950/75 px-3 py-0.5 text-[10px] font-semibold text-rosegold-light backdrop-blur-sm">
-          2D Illustrated Fallback Mode
-        </span>
       </div>
     );
   }
@@ -131,69 +264,76 @@ export function CharacterRenderer({
         background: `linear-gradient(180deg, ${makeup.backdropTopHex} 0%, ${makeup.backdropBottomHex} 100%)`,
       }}
     >
-      <Canvas
-        dpr={dpr}
-        gl={{
-          antialias: true,
-          alpha: true,
-          preserveDrawingBuffer: true,
-          powerPreference: 'high-performance',
-        }}
-        camera={{ position: [0, 0.08, 3.15], fov: 36, near: 0.1, far: 25 }}
-        onCreated={({ gl, scene }) => {
-          sceneCleanupRef.current?.();
-          const domEl = gl.domElement;
-          glCanvasRef.current = domEl;
-
-          const onLost = (ev: Event) => {
-            ev.preventDefault();
-            setContextLost(true);
-            onFallbackActivated?.('webglcontextlost');
-          };
-          const onRestored = () => {
-            setContextLost(false);
-          };
-
-          domEl.addEventListener('webglcontextlost', onLost, false);
-          domEl.addEventListener('webglcontextrestored', onRestored, false);
-
-          sceneCleanupRef.current = () => {
-            domEl.removeEventListener('webglcontextlost', onLost, false);
-            domEl.removeEventListener('webglcontextrestored', onRestored, false);
-            disposeSceneResources(scene);
-          };
+      <WebGLStageErrorBoundary
+        onError={() => {
+          setContextLost(true);
+          onFallbackActivated?.('webgl-init-error');
         }}
       >
-        {/* Warm 4-Point Studio Beauty Lighting */}
-        <ambientLight intensity={1.25} color="#FFF8FA" />
-        <directionalLight
-          position={[2.4, 3.2, 4.2]}
-          intensity={1.45}
-          color="#FFFDFB"
-        />
-        <pointLight
-          position={[-2.6, 1.8, 2.5]}
-          intensity={1.15}
-          color="#FFD8E8"
-        />
-        <pointLight
-          position={[2.2, -1.2, 2.2]}
-          intensity={0.85}
-          color="#FCE2CC"
-        />
-        <pointLight
-          position={[0, 2.4, -2.2]}
-          intensity={1.35}
-          color="#FFF0F6"
-        />
+        <Canvas
+          dpr={dpr}
+          gl={{
+            antialias: true,
+            alpha: true,
+            preserveDrawingBuffer: true,
+            powerPreference: 'high-performance',
+          }}
+          camera={{ position: [0, 0.14, 3.88], fov: 38, near: 0.1, far: 25 }}
+          onCreated={({ gl, scene }) => {
+            sceneCleanupRef.current?.();
+            const domEl = gl.domElement;
+            glCanvasRef.current = domEl;
 
-        <PiggieCharacter
-          params={params}
-          capturedBlendshapes={capturedBlendshapes}
-          blendshapesRef={blendshapesRef}
-          prefersReducedMotion={prefersReducedMotion}
-        />
-      </Canvas>
+            const onLost = (ev: Event) => {
+              ev.preventDefault();
+              setContextLost(true);
+              onFallbackActivated?.('webglcontextlost');
+            };
+            const onRestored = () => {
+              setContextLost(false);
+            };
+
+            domEl.addEventListener('webglcontextlost', onLost, false);
+            domEl.addEventListener('webglcontextrestored', onRestored, false);
+
+            sceneCleanupRef.current = () => {
+              domEl.removeEventListener('webglcontextlost', onLost, false);
+              domEl.removeEventListener('webglcontextrestored', onRestored, false);
+              disposeSceneResources(scene);
+            };
+          }}
+        >
+          {/* Warm 4-Point Studio Beauty Lighting */}
+          <ambientLight intensity={1.25} color="#FFF8FA" />
+          <directionalLight
+            position={[2.4, 3.2, 4.2]}
+            intensity={1.45}
+            color="#FFFDFB"
+          />
+          <pointLight
+            position={[-2.6, 1.8, 2.5]}
+            intensity={1.15}
+            color="#FFD8E8"
+          />
+          <pointLight
+            position={[2.2, -1.2, 2.2]}
+            intensity={0.85}
+            color="#FCE2CC"
+          />
+          <pointLight
+            position={[0, 2.4, -2.2]}
+            intensity={1.35}
+            color="#FFF0F6"
+          />
+
+          <PiggieCharacter
+            params={params}
+            capturedBlendshapes={capturedBlendshapes}
+            blendshapesRef={blendshapesRef}
+            prefersReducedMotion={prefersReducedMotion}
+          />
+        </Canvas>
+      </WebGLStageErrorBoundary>
     </div>
   );
 }

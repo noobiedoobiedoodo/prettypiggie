@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { getBagCrossSells } from '@/data/boutiqueData';
+import { evaluateBundleQualification } from '@/data/preorderBundles';
 import { isProductPurchasable } from '@/lib/purchaseGuard';
 import {
   BoutiqueProduct,
@@ -30,6 +31,8 @@ interface ShoppingBagDrawerProps {
   isOpen: boolean;
   items: CartItem[];
   allProducts: BoutiqueProduct[];
+  activeBundleTierId?: string | null;
+  mode?: 'preorder' | 'boutique';
   onClose: () => void;
   onUpdateQuantity: (key: string, quantity: number) => void;
   onRemoveItem: (key: string) => void;
@@ -50,6 +53,8 @@ export function ShoppingBagDrawer({
   isOpen,
   items,
   allProducts,
+  activeBundleTierId = null,
+  mode = 'boutique',
   onClose,
   onUpdateQuantity,
   onRemoveItem,
@@ -66,9 +71,20 @@ export function ShoppingBagDrawer({
   const [caslMarketingOptIn, setCaslMarketingOptIn] = useState(false);
   const swipeStartYRef = useRef<number | null>(null);
 
-  const subtotal = items.reduce(
-    (sum, item) => sum + item.price * item.quantity,
-    0
+  const subtotal = Number(
+    items
+      .reduce((sum, item) => sum + item.price * item.quantity, 0)
+      .toFixed(2)
+  );
+  const qualifiedBundle = useMemo(
+    () =>
+      evaluateBundleQualification(items, activeBundleTierId) ??
+      evaluateBundleQualification(items),
+    [items, activeBundleTierId]
+  );
+  const bundleDiscount = qualifiedBundle ? qualifiedBundle.discountAmount : 0;
+  const discountedSubtotal = Number(
+    Math.max(0, subtotal - bundleDiscount).toFixed(2)
   );
   const totalQuantity = items.reduce((acc, item) => acc + item.quantity, 0);
   const amountToFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
@@ -78,7 +94,7 @@ export function ShoppingBagDrawer({
   );
   const shippingCost =
     subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : 7;
-  const total = subtotal + shippingCost;
+  const total = Number((discountedSubtotal + shippingCost).toFixed(2));
 
   const crossSellProducts = useMemo(
     () =>
@@ -134,7 +150,8 @@ export function ShoppingBagDrawer({
       const session = await initiateShopifyCheckout(
         items,
         guestEmail,
-        caslMarketingOptIn
+        caslMarketingOptIn,
+        qualifiedBundle?.tier.id ?? null
       );
       setIsCheckingOut(false);
 
@@ -356,9 +373,22 @@ export function ShoppingBagDrawer({
                   </div>
                 ))}
               </div>
+              {completedSession.bundleApplied && (
+                <div className="mt-2.5 flex items-center justify-between border-t border-piggie-100 pt-2 text-emerald-700 font-semibold">
+                  <span>
+                    Preorder Bundle ({completedSession.bundleApplied.discountCode} •{' '}
+                    {completedSession.bundleApplied.discountPercent}% Off)
+                  </span>
+                  <span className="tabular-nums">
+                    −${completedSession.bundleApplied.discountAmount.toFixed(2)}
+                  </span>
+                </div>
+              )}
               <div className="mt-3 flex justify-between border-t border-piggie-200 pt-2 text-sm font-bold text-piggie-950">
                 <span>Order Total</span>
-                <span className="tabular-nums">${total.toFixed(2)} USD</span>
+                <span className="tabular-nums">
+                  ${(completedSession.totals?.total ?? total).toFixed(2)} USD
+                </span>
               </div>
             </div>
 
@@ -371,7 +401,9 @@ export function ShoppingBagDrawer({
               }}
               className="mt-6 w-full rounded-full bg-piggie-950 py-3.5 text-xs font-bold uppercase tracking-wider text-white shadow-lg hover:bg-piggie-900"
             >
-              Continue Exploring Virtual Boutique
+              {mode === 'preorder'
+                ? 'Continue Exploring Preorder Vaults'
+                : 'Continue Exploring Virtual Boutique'}
             </button>
           </div>
         ) : items.length === 0 ? (
@@ -381,18 +413,23 @@ export function ShoppingBagDrawer({
                 <Sparkles className="h-6 w-6" />
               </div>
               <h3 className="mt-3 font-serif text-xl font-bold text-piggie-950">
-                Your Boutique Bag is Empty
+                {mode === 'preorder'
+                  ? 'Your Preorder Bag is Empty'
+                  : 'Your Boutique Bag is Empty'}
               </h3>
               <p className="mt-1 max-w-xs text-xs leading-relaxed text-piggie-600">
-                Start with a ready-to-ship Pretty Piggie favorite below or
-                explore the 3D showroom to try shades.
+                {mode === 'preorder'
+                  ? 'Choose one of our 3 Batch #1 Preorder Vaults to save up to 20%, or add a ready-to-ship icon below.'
+                  : 'Start with a ready-to-ship Pretty Piggie favorite below or explore the 3D showroom to try shades.'}
               </p>
               <button
                 type="button"
                 onClick={onClose}
                 className="mt-4 rounded-full bg-piggie-950 px-6 py-2.5 text-xs font-bold text-white shadow-md transition hover:bg-piggie-900 active:scale-95"
               >
-                Explore the 3D Showroom
+                {mode === 'preorder'
+                  ? 'Explore Preorder Vaults'
+                  : 'Explore the 3D Showroom'}
               </button>
             </div>
 
@@ -696,7 +733,16 @@ export function ShoppingBagDrawer({
             {/* Compact Mobile Totals Summary / Expanded Desktop Totals */}
             <div className="flex items-baseline justify-between gap-2 text-xs md:hidden">
               <span className="truncate text-[11px] text-piggie-700 tabular-nums">
-                Sub ${subtotal.toFixed(2)} • Ship{' '}
+                {qualifiedBundle ? (
+                  <>
+                    <strong className="text-emerald-700">
+                      {qualifiedBundle.discountCode} (−${bundleDiscount.toFixed(2)})
+                    </strong>{' '}
+                    • Ship{' '}
+                  </>
+                ) : (
+                  <>Sub ${subtotal.toFixed(2)} • Ship </>
+                )}
                 {shippingCost === 0 ? (
                   <strong className="text-emerald-700">FREE</strong>
                 ) : (
@@ -710,9 +756,23 @@ export function ShoppingBagDrawer({
 
             <div className="hidden space-y-1 text-xs md:block">
               <div className="flex justify-between text-piggie-700">
-                <span>Subtotal</span>
+                <span>Retail Subtotal</span>
                 <span className="tabular-nums">${subtotal.toFixed(2)}</span>
               </div>
+              {qualifiedBundle && (
+                <div className="flex justify-between font-semibold text-emerald-700">
+                  <span>
+                    {qualifiedBundle.tier.shortName} ({qualifiedBundle.discountPercent}% Off •{' '}
+                    <code className="font-mono text-[10px]">
+                      {qualifiedBundle.discountCode}
+                    </code>
+                    )
+                  </span>
+                  <span className="tabular-nums">
+                    −${bundleDiscount.toFixed(2)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between text-piggie-700">
                 <span>Boutique Express Shipping</span>
                 <span className="tabular-nums">

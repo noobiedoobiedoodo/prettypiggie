@@ -26,8 +26,8 @@ export default function GlobalError({
           Temporary Showroom Interruption
         </h1>
         <p className="mt-2 text-xs leading-relaxed text-piggie-700">
-          The interactive boutique encountered an unexpected browser error. You
-          can retry the 3D showroom or switch directly to our fast 2D Catalog.
+          The page encountered an unexpected browser error. You can retry below
+          or return directly to our Batch #1 Preorder Vaults.
         </p>
         <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
           <button
@@ -35,13 +35,13 @@ export default function GlobalError({
             onClick={reset}
             className="rounded-full bg-piggie-950 px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-piggie-800"
           >
-            Reload Boutique
+            Reload Page
           </button>
           <Link
-            href="/?mode=2d"
+            href="/"
             className="rounded-full border border-piggie-200 bg-piggie-50 px-5 py-2.5 text-xs font-bold text-piggie-900 hover:bg-piggie-100"
           >
-            Open 2D Catalog
+            Return to Preorder Vaults
           </Link>
         </div>
       </div>

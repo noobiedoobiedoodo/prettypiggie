@@ -1328,6 +1328,294 @@ async function runLiveHttpAndAdversarialGates(baseUrl, checks) {
       allPairingsVerifiedInStock,
     }
   );
+
+  // ==========================================================================
+  // 2D PREORDER LANDING PAGE, BUNDLES & VIP RESERVATION GATES (CHECKS #26 - #28)
+  // ==========================================================================
+
+  // Check #26: Preorder Homepage (/), Relocated 3D Boutique (/boutique) & Deep-Link Redirects
+  const preorderHtml = await homeRes.text();
+  const boutiqueRes = await fetch(`${baseUrl}/boutique`);
+  const boutiquePerms = (
+    boutiqueRes.headers.get('permissions-policy') || ''
+  ).trim();
+  const legacyProductRedirect = await fetch(
+    `${baseUrl}/?product=luminizing-powder`,
+    { redirect: 'manual' }
+  );
+  const legacyModeRedirect = await fetch(`${baseUrl}/?mode=2d`, {
+    redirect: 'manual',
+  });
+  const redirectLocProduct = legacyProductRedirect.headers.get('location') || '';
+  const redirectLocMode = legacyModeRedirect.headers.get('location') || '';
+
+  const makeoverHtml = await makeoverPageRes.text();
+  recordCheck(
+    checks,
+    'PREORDER_LANDING_AND_BOUTIQUE_ROUTE_SPLIT',
+    homeRes.status === 200 &&
+      preorderHtml.includes('Preorder') &&
+      preorderHtml.includes('Makeover') &&
+      !preorderHtml.includes('href="/boutique"') &&
+      !preorderHtml.includes('href="/boutique?mode=2d"') &&
+      !makeoverHtml.includes('href="/boutique"') &&
+      boutiqueRes.status === 200 &&
+      boutiquePerms.includes('camera=()') &&
+      !boutiquePerms.includes('camera=(self)') &&
+      legacyProductRedirect.status >= 300 &&
+      legacyProductRedirect.status < 400 &&
+      redirectLocProduct.includes('/boutique') &&
+      redirectLocProduct.includes('product=luminizing-powder') &&
+      legacyModeRedirect.status >= 300 &&
+      legacyModeRedirect.status < 400 &&
+      redirectLocMode.includes('/boutique') &&
+      redirectLocMode.includes('mode=2d'),
+    {
+      homeStatus: homeRes.status,
+      hasMakeoverStudioInline: preorderHtml.includes('Makeover'),
+      hasZeroBoutiqueLinksOnHome: !preorderHtml.includes('href="/boutique"'),
+      hasZeroBoutiqueLinksOnMakeoverStudio: !makeoverHtml.includes('href="/boutique"'),
+      boutiqueStatus: boutiqueRes.status,
+      boutiquePerms,
+      legacyProductRedirectStatus: legacyProductRedirect.status,
+      redirectLocProduct,
+      legacyModeRedirectStatus: legacyModeRedirect.status,
+      redirectLocMode,
+    }
+  );
+
+  // Check #27: Preorder Bundles 100% VERIFIED_IN_STOCK & Server-Verified Bundle Discounts
+  const bundlesMod = loadTsModule('src/data/preorderBundles.ts');
+  const allBundleProductsVerified =
+    Array.isArray(bundlesMod.PREORDER_BUNDLES) &&
+    bundlesMod.PREORDER_BUNDLES.length === 3 &&
+    bundlesMod.PREORDER_BUNDLES.every(
+      (b) =>
+        b.products.length === b.productHandles.length &&
+        b.products.every(
+          (p) =>
+            p.availabilityState === 'VERIFIED_IN_STOCK' && p.canPurchase === true
+        )
+    );
+
+  // Valid 5-item Signature Vault checkout -> must apply exact 15% discount ($132.20 - $19.83 = $112.37, Free Ship)
+  const validBundleRes = await fetch(`${baseUrl}/api/checkout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bundleTierId: 'signature-glam-vault',
+      shippingCountry: 'US',
+      items: [
+        { productHandle: 'luminizing-powder', quantity: 1 },
+        { productHandle: 'bronzer', quantity: 1 },
+        { productHandle: 'single-pan-eyeshadow', quantity: 1 },
+        { productHandle: 'automatic-eyebrow-pencil', quantity: 1 },
+        { productHandle: 'classic-blender', quantity: 1 },
+      ],
+    }),
+  });
+  const validBundleBody = await validBundleRes.json();
+
+  // Forged VIP bundleTierId on 1-item cart -> must ignore discount (bundleDiscount === 0, bundleApplied === null)
+  const forgedBundleRes = await fetch(`${baseUrl}/api/checkout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bundleTierId: 'vip-atelier-box',
+      shippingCountry: 'US',
+      items: [{ productHandle: 'luminizing-powder', quantity: 1 }],
+    }),
+  });
+  const forgedBundleBody = await forgedBundleRes.json();
+
+  recordCheck(
+    checks,
+    'PREORDER_BUNDLES_VERIFIED_IN_STOCK_AND_SERVER_DISCOUNT',
+    allBundleProductsVerified &&
+      validBundleRes.status === 200 &&
+      validBundleBody.bundleApplied?.tierId === 'signature-glam-vault' &&
+      validBundleBody.bundleApplied?.discountCode === 'PIGGIE15' &&
+      validBundleBody.totals?.subtotal === 132.2 &&
+      validBundleBody.totals?.bundleDiscount === 19.83 &&
+      validBundleBody.totals?.shippingCost === 0 &&
+      validBundleBody.totals?.total === 112.37 &&
+      forgedBundleRes.status === 200 &&
+      forgedBundleBody.bundleApplied === null &&
+      forgedBundleBody.totals?.bundleDiscount === 0 &&
+      forgedBundleBody.totals?.total === 40.5,
+    {
+      allBundleProductsVerified,
+      validBundleStatus: validBundleRes.status,
+      validBundleTotals: validBundleBody.totals,
+      forgedBundleApplied: forgedBundleBody.bundleApplied,
+      forgedBundleTotals: forgedBundleBody.totals,
+    }
+  );
+
+  // Check #28: Hardened VIP Early-Access Reservation Endpoint
+  const vipValidRes = await fetch(`${baseUrl}/api/preorder-vip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'vip-audit@example.com',
+      bundleTierId: 'signature-glam-vault',
+      selectedShades: {
+        'luminizing-powder': 'luminizing-powder-2',
+        bronzer: 'bronzer-1',
+      },
+      marketingOptIn: false,
+    }),
+  });
+  const vipValidBody = await vipValidRes.json();
+  const vipNoStore = (vipValidRes.headers.get('cache-control') || '').includes(
+    'no-store'
+  );
+  const vipBadEmailRes = await fetch(`${baseUrl}/api/preorder-vip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'not-valid',
+      bundleTierId: 'signature-glam-vault',
+    }),
+  });
+  const vipBadTierRes = await fetch(`${baseUrl}/api/preorder-vip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'vip-audit@example.com',
+      bundleTierId: 'forged-tier',
+    }),
+  });
+  const vipCsrfRes = await fetch(`${baseUrl}/api/preorder-vip`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://evil-attacker.example',
+    },
+    body: JSON.stringify({
+      email: 'vip-audit@example.com',
+      bundleTierId: 'glow-trio',
+    }),
+  });
+  const vipWrongCtRes = await fetch(`${baseUrl}/api/preorder-vip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: '{}',
+  });
+  const vipOversizeRes = await fetch(`${baseUrl}/api/preorder-vip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'vip-audit@example.com',
+      bundleTierId: 'glow-trio',
+      pad: 'Z'.repeat(5000),
+    }),
+  });
+
+  recordCheck(
+    checks,
+    'PREORDER_VIP_ENDPOINT_SECURITY_AND_VALIDATION',
+    vipValidRes.status === 200 &&
+      vipNoStore &&
+      vipValidBody.reserved === true &&
+      String(vipValidBody.reservationCode || '').startsWith('PP-VIP-') &&
+      vipValidBody.bundle?.discountCode === 'PIGGIE15' &&
+      vipBadEmailRes.status === 400 &&
+      vipBadTierRes.status === 400 &&
+      vipCsrfRes.status === 403 &&
+      vipWrongCtRes.status === 415 &&
+      vipOversizeRes.status === 413,
+    {
+      validStatus: vipValidRes.status,
+      vipNoStore,
+      reservationCode: vipValidBody.reservationCode,
+      badEmailStatus: vipBadEmailRes.status,
+      badTierStatus: vipBadTierRes.status,
+      csrfStatus: vipCsrfRes.status,
+      wrongCtStatus: vipWrongCtRes.status,
+      oversizeStatus: vipOversizeRes.status,
+    }
+  );
+
+  // Check #29: Viral Makeover Challenge, CRC32 Share URLs & StyleExtras Root Routing
+  const shareCtrlMod = loadTsModule('src/pretty-piggie/sharing/ShareController.ts');
+  const styleExtrasMod = loadTsModule('src/pretty-piggie/character/StyleExtras.ts');
+  const sampleExtras = {
+    expressionId: 'flirty-wink',
+    outfitId: 'pink-fur-boa',
+    backdropId: 'diamond-runway',
+    hairHighlightId: 'rose-tips',
+    extendedHairstyleId: 'butterfly-layers',
+    eyewearId: 'cat-eye-rose',
+    faceFlair: ['euphoria-gems', 'sun-freckles', 'gold-hoops'],
+    browShapeId: 'slit-baddie',
+    nosePiercingId: 'gold-hoop',
+    eyeGlamId: 'double-wing',
+    lipFinishId: 'ombre-liner',
+    blushStyleId: 'sunburnt-bridge',
+    handPropId: 'pink-boba',
+    extraBlingId: 'rosegold-headphones',
+  };
+  const shareBuild = shareCtrlMod.buildShareableCreationUrl(
+    customConfig,
+    'https://prettypiggie.com',
+    '/',
+    sampleExtras
+  );
+  const parsedShareUrl = new URL(shareBuild.url);
+  const roundTripDecoded = paramsMod.decodePiggieShareToken(
+    parsedShareUrl.searchParams.get('c') || ''
+  );
+  const roundTripExtras = styleExtrasMod.decodeStyleExtrasToken(
+    parsedShareUrl.searchParams.get('x') || ''
+  );
+  // Verify backwards-compatible decoding of legacy v1 8-byte 'X' StyleExtras token
+  const legacyV1Token = Buffer.from([0x58, 1, 0, 1, 1, 2, 1, 0b100011])
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+  const legacyV1Decoded = styleExtrasMod.decodeStyleExtrasToken(legacyV1Token);
+  const badExtrasNull = styleExtrasMod.decodeStyleExtrasToken('not!valid');
+  const challengeRootRes = await fetch(
+    `${baseUrl}/?challenge=royal-piggie&ref=ref_audit1`,
+    { redirect: 'manual' }
+  );
+  const tokenRootRes = await fetch(
+    `${baseUrl}/?c=${encodeURIComponent(validToken)}&x=${encodeURIComponent(
+      parsedShareUrl.searchParams.get('x') || ''
+    )}&ref=ref_audit1`,
+    { redirect: 'manual' }
+  );
+
+  recordCheck(
+    checks,
+    'VIRAL_MAKEOVER_CHALLENGE_AND_SHARE_ROOT_ROUTING',
+    parsedShareUrl.pathname === '/' &&
+      parsedShareUrl.hash === '#makeover-studio' &&
+      roundTripDecoded.valid === true &&
+      JSON.stringify(roundTripDecoded.params) === JSON.stringify(customConfig) &&
+      JSON.stringify(roundTripExtras) === JSON.stringify(sampleExtras) &&
+      legacyV1Decoded !== null &&
+      legacyV1Decoded.expressionId === 'flirty-wink' &&
+      legacyV1Decoded.browShapeId ===
+        styleExtrasMod.createDefaultStyleExtras('glam-piggie').browShapeId &&
+      badExtrasNull === null &&
+      challengeRootRes.status === 200 &&
+      tokenRootRes.status === 200,
+    {
+      shareUrlPathname: parsedShareUrl.pathname,
+      shareUrlHash: parsedShareUrl.hash,
+      roundTripValid: roundTripDecoded.valid,
+      extrasRoundTripValid:
+        JSON.stringify(roundTripExtras) === JSON.stringify(sampleExtras),
+      legacyV1BackcompatValid:
+        legacyV1Decoded !== null &&
+        legacyV1Decoded.expressionId === 'flirty-wink',
+      challengeRootStatus: challengeRootRes.status,
+      tokenRootStatus: tokenRootRes.status,
+    }
+  );
 }
 
 async function main() {

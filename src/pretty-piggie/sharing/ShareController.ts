@@ -2,6 +2,15 @@ import {
   CharacterParameters,
   encodePiggieShareToken,
 } from '../character/CharacterParameters';
+import {
+  MagazineCoverConfig,
+  sanitizeLocalCoverText,
+} from '../character/MagazineCoverConfig';
+import {
+  PiggieStyleExtras,
+  computePiggiePersona,
+  encodeStyleExtrasToken,
+} from '../character/StyleExtras';
 import { getMakeupPreset } from '../makeup/MakeupPresets';
 import { ExportedPiggieCreation } from '../capture/ImageCapture';
 
@@ -34,10 +43,15 @@ export function getOrCreateAnonymousReferralCode(): string {
 
 /**
  * Builds a deterministic, integrity-checked, zero-PII shareable creation URL.
+ * Defaults to the flagship `/` Preorder Landing Page so friends land directly
+ * on PrettyPiggie.com's makeover studio & Batch #1 Preorder Vaults.
+ * Keeps `?c=` exact v1 CRC32 compatible while optionally attaching `&x=` for StyleExtras.
  */
 export function buildShareableCreationUrl(
   params: CharacterParameters,
-  origin?: string
+  origin?: string,
+  targetPath = '/',
+  extras?: PiggieStyleExtras
 ): { url: string; token: string; refCode: string } {
   const token = encodePiggieShareToken(params);
   const refCode = getOrCreateAnonymousReferralCode();
@@ -46,15 +60,34 @@ export function buildShareableCreationUrl(
     (typeof window !== 'undefined'
       ? window.location.origin
       : 'https://prettypiggie.com');
-  const url = `${base}/pretty-piggie?c=${encodeURIComponent(
+  const cleanPath = targetPath === '/' ? '/' : targetPath;
+  const anchor = cleanPath === '/' ? '#makeover-studio' : '';
+  const extrasParam = extras
+    ? `&x=${encodeURIComponent(encodeStyleExtrasToken(extras))}`
+    : '';
+  const url = `${base}${cleanPath}?c=${encodeURIComponent(
     token
-  )}&ref=${encodeURIComponent(refCode)}`;
+  )}${extrasParam}&ref=${encodeURIComponent(refCode)}${anchor}`;
   return { url, token, refCode };
 }
 
-export function buildViralShareCaption(params: CharacterParameters): string {
+export function buildViralShareCaption(
+  params: CharacterParameters,
+  extras?: PiggieStyleExtras,
+  coverConfig?: MagazineCoverConfig
+): string {
+  const customHeadline = coverConfig
+    ? sanitizeLocalCoverText(coverConfig.coverHeadline, 36)
+    : '';
+  if (extras) {
+    const persona = computePiggiePersona(params, extras);
+    if (customHeadline) {
+      return `My Pretty Piggie™ cover just dropped — "${customHeadline}" (${persona.title})! 💗🐷✨ Make your free magazine cover at PrettyPiggie.com #MyPrettyPiggie`;
+    }
+    return `I got ${persona.title}! 💗🐷✨ What's YOUR Pretty Piggie? Make yours free at PrettyPiggie.com #MyPrettyPiggie`;
+  }
   const preset = getMakeupPreset(params.collectionId);
-  return `Meet my ${preset.name}! 💗🐷 What would you look like as a Pretty Piggie? Create yours at PrettyPiggie.com #MyPrettyPiggie`;
+  return `Meet my ${preset.name}! 💗🐷 What's yours? Create yours free at PrettyPiggie.com #MyPrettyPiggie`;
 }
 
 export function triggerPngDownload(creation: ExportedPiggieCreation): void {
@@ -74,15 +107,16 @@ export type ShareAttemptOutcome =
   | { status: 'fallback-downloaded'; message: string };
 
 /**
- * Best-effort native Web Share API with verified download + clipboard fallback
- * (Mandatory Correction #13 — never reports cancelled shares as completed).
+ * Best-effort native Web Share API with verified download + clipboard fallback.
  */
 export async function sharePiggieCreation(
   creation: ExportedPiggieCreation,
-  params: CharacterParameters
+  params: CharacterParameters,
+  extras?: PiggieStyleExtras,
+  coverConfig?: MagazineCoverConfig
 ): Promise<ShareAttemptOutcome> {
-  const caption = buildViralShareCaption(params);
-  const { url } = buildShareableCreationUrl(params);
+  const caption = buildViralShareCaption(params, extras, coverConfig);
+  const { url } = buildShareableCreationUrl(params, undefined, '/', extras);
   const file = new File([creation.blob], creation.fileName, {
     type: 'image/png',
   });
@@ -95,7 +129,7 @@ export async function sharePiggieCreation(
 
       if (canShareFiles) {
         await navigator.share({
-          title: 'My Pretty Piggie™',
+          title: 'My Pretty Piggie™ Collector Card',
           text: `${caption}\n${url}`,
           files: [file],
         });
@@ -105,7 +139,6 @@ export async function sharePiggieCreation(
       if (err instanceof DOMException && err.name === 'AbortError') {
         return { status: 'cancelled' };
       }
-      // Fall through to verified download + copy fallback on WebView share errors
     }
   }
 
@@ -115,13 +148,13 @@ export async function sharePiggieCreation(
     return {
       status: 'fallback-downloaded',
       message:
-        'Your high-resolution PNG was downloaded and your share caption + link were copied to the clipboard!',
+        'Your Collectible Magazine Poster PNG was downloaded and your viral caption + PrettyPiggie.com link were copied!',
     };
   } catch {
     return {
       status: 'fallback-downloaded',
       message:
-        'Your high-resolution PNG was downloaded! Tap Copy Caption or Copy Link below to post it.',
+        'Your Collectible Magazine Poster PNG was downloaded! Tap Copy Caption or Challenge Link below to post it.',
     };
   }
 }

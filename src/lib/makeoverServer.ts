@@ -282,6 +282,7 @@ export interface TransformationExecutionError {
   ok: false;
   code:
     | 'UPSTREAM_ERROR'
+    | 'UPSTREAM_RATE_LIMITED'
     | 'UPSTREAM_SAFETY_BLOCK'
     | 'GENERATION_VALIDATION_FAILED';
   message: string;
@@ -302,6 +303,9 @@ async function runGeminiImageTransform(params: {
 
   const parts: Array<Record<string, unknown>> = [
     {
+      text: 'IMAGE 1 (Customer Portrait — preserve this person’s facial identity, proportions, approximate age, skin tone, smile/expression, and hairstyle):',
+    },
+    {
       inlineData: {
         mimeType: params.portraitMimeType,
         data: params.portraitBuffer.toString('base64'),
@@ -310,12 +314,17 @@ async function runGeminiImageTransform(params: {
   ];
 
   if (params.masterRef) {
-    parts.push({
-      inlineData: {
-        mimeType: params.masterRef.mimeType,
-        data: params.masterRef.buffer.toString('base64'),
+    parts.push(
+      {
+        text: 'IMAGE 2 (Master Pretty Piggie Character Reference — match this exact 3D animated character rendering quality, lighting, smooth skin shading, cute sculpted blush pig snout, and integrated pig ears):',
       },
-    });
+      {
+        inlineData: {
+          mimeType: params.masterRef.mimeType,
+          data: params.masterRef.buffer.toString('base64'),
+        },
+      }
+    );
   }
 
   parts.push({ text: params.prompt });
@@ -329,13 +338,42 @@ async function runGeminiImageTransform(params: {
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
       generationConfig: {
-        responseModalities: ['IMAGE'],
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: {
+          aspectRatio: '1:1',
+        },
       },
     }),
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
   if (!response.ok) {
+    let upstreamReason = `HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as {
+        error?: { status?: string; message?: string };
+      };
+      const safeMsg = String(errBody?.error?.message || '')
+        .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]')
+        .slice(0, 180);
+      if (errBody?.error?.status || safeMsg) {
+        upstreamReason = `${response.status} ${errBody?.error?.status || ''} ${safeMsg}`.trim();
+      }
+    } catch {
+      // Keep status-only diagnostic
+    }
+    console.error(`[makeover/gemini] Upstream rejected request: ${upstreamReason}`);
+
+    if (response.status === 429) {
+      return {
+        ok: false,
+        code: 'UPSTREAM_RATE_LIMITED',
+        message:
+          'Our AI Makeover Studio is busy right now. Please wait a few seconds and tap Try Again.',
+        status: 429,
+      };
+    }
+
     return {
       ok: false,
       code: 'UPSTREAM_ERROR',

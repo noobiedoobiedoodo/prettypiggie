@@ -141,7 +141,19 @@ export class PiggieFaceTracker {
     delegate: FaceTrackerDelegate;
     fellBackToCpuDuringDetect: boolean;
   }> {
-    let delegate = await this.initialize({ runningMode: 'IMAGE' });
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string) =>
+      Promise.race<T>([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out`)), ms)
+        ),
+      ]);
+
+    let delegate = await withTimeout(
+      this.initialize({ runningMode: 'IMAGE' }),
+      15000,
+      'Face Landmarker initialization'
+    );
     let fellBackToCpuDuringDetect = false;
 
     if (!this.landmarker) {
@@ -155,10 +167,14 @@ export class PiggieFaceTracker {
       // Runtime GPU inference failure (e.g. WebGL driver rejection on first frame) -> switch to CPU
       if (this.activeDelegate === 'GPU') {
         this.dispose();
-        delegate = await this.initialize({
-          runningMode: 'IMAGE',
-          forceDelegate: 'CPU',
-        });
+        delegate = await withTimeout(
+          this.initialize({
+            runningMode: 'IMAGE',
+            forceDelegate: 'CPU',
+          }),
+          15000,
+          'CPU Face Landmarker fallback'
+        );
         fellBackToCpuDuringDetect = true;
         if (!this.landmarker) {
           throw new Error('CPU Face Landmarker fallback failed to initialize.');

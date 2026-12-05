@@ -42,6 +42,17 @@ export interface ExtractedFacialFeatures {
     pitch: number;
     roll: number;
   };
+  /** Deterministic normalized sampling anchors (local in-memory pixel analysis only) */
+  sampleRegions?: {
+    forehead: { x: number; y: number };
+    leftCheek: { x: number; y: number };
+    rightCheek: { x: number; y: number };
+    leftEye: { x: number; y: number };
+    rightEye: { x: number; y: number };
+    chin: { x: number; y: number };
+    faceWidth: number;
+    faceHeight: number;
+  };
   blendshapes: ARKitBlendshapeMap;
 }
 
@@ -306,6 +317,34 @@ export function extractFacialFeatures(params: {
       yaw: Math.max(-0.6, Math.min(0.6, headYaw)),
       pitch: Math.max(-0.5, Math.min(0.5, headPitch)),
       roll: Math.max(-0.5, Math.min(0.5, headRoll)),
+    },
+    sampleRegions: {
+      forehead: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(forehead.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(forehead.y))),
+      },
+      leftCheek: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(leftMidCheek.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(leftMidCheek.y))),
+      },
+      rightCheek: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(rightMidCheek.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(rightMidCheek.y))),
+      },
+      leftEye: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(leftEyeCenter.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(leftEyeCenter.y))),
+      },
+      rightEye: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(rightEyeCenter.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(rightEyeCenter.y))),
+      },
+      chin: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(chin.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(chin.y))),
+      },
+      faceWidth: cheekWidth,
+      faceHeight,
     },
     blendshapes,
   };

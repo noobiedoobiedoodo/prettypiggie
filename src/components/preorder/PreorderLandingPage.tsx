@@ -1,0 +1,1061 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import {
+  ArrowRight,
+  BookmarkCheck,
+  ChevronDown,
+  ChevronUp,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  CATALOG_RECONCILIATION,
+  PRETTYPIGGIE_PRODUCTS,
+} from '@/data/boutiqueData';
+import {
+  PREORDER_ADDON_PRODUCTS,
+  PREORDER_BUNDLES,
+  PREORDER_FAQS,
+  PreorderBundleTierId,
+  VIBE_SHADE_PRESETS,
+  VibePresetId,
+  buildDefaultShadeSelections,
+} from '@/data/preorderBundles';
+import {
+  DEFAULT_MOBILE_CAPABILITY,
+  detectDeviceCapability,
+} from '@/lib/deviceCapability';
+import {
+  isProductPurchasable,
+  sanitizePersistedCart,
+} from '@/lib/purchaseGuard';
+import {
+  PENDING_SHOPIFY_CART_STORAGE_KEY,
+  checkPendingCheckoutCompleted,
+} from '@/lib/shopify';
+import {
+  BoutiqueProduct,
+  CartItem,
+  DeviceCapabilityProfile,
+  LegalPolicyTab,
+  ProductShade,
+} from '@/types/boutique';
+import {
+  MakeoverPersonalityId,
+  getMakeoverPersonality,
+} from '@/lib/makeoverStyles';
+import {
+  CharacterParameters,
+  decodePiggieShareToken,
+} from '@/pretty-piggie/character/CharacterParameters';
+import {
+  PiggieStyleExtras,
+  decodeStyleExtrasToken,
+} from '@/pretty-piggie/character/StyleExtras';
+import { trackPiggieEvent } from '@/pretty-piggie/analytics/PiggieEvents';
+import { LegalComplianceModal } from '@/components/ui/LegalComplianceModal';
+import { ShoppingBagDrawer } from '@/components/ui/ShoppingBagDrawer';
+import {
+  FallingMakeupArtCanvas,
+  FallingMakeupCanvasHandle,
+} from './FallingMakeupArtCanvas';
+import { PreorderBundleStudio } from './PreorderBundleStudio';
+import { PreorderHeroStage } from './PreorderHeroStage';
+import {
+  PreorderVipModal,
+  SavedVipReservation,
+} from './PreorderVipModal';
+import { SensorySwatchShowcase } from './SensorySwatchShowcase';
+import { UnifiedPreorderMakeoverSection } from './UnifiedPreorderMakeoverSection';
+
+const CART_STORAGE_KEY = 'prettypiggie_boutique_cart_v1';
+const VIP_STORAGE_KEY = 'prettypiggie_preorder_vip_v1';
+
+export function PreorderLandingPage() {
+  const scrollRootRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<FallingMakeupCanvasHandle | null>(null);
+  const lastScrollTopRef = useRef<number>(0);
+  const isCartHydratedRef = useRef<boolean>(false);
+
+  const [capability, setCapability] = useState<DeviceCapabilityProfile>(
+    DEFAULT_MOBILE_CAPABILITY
+  );
+  const [isMotionPaused, setIsMotionPaused] = useState<boolean>(false);
+  const [selectedTierId, setSelectedTierId] = useState<PreorderBundleTierId>(
+    'signature-glam-vault'
+  );
+  const [activePresetId, setActivePresetId] = useState<VibePresetId | null>(
+    'soft-rose-glow'
+  );
+  const [shadeSelections, setShadeSelections] = useState<Record<string, string>>(
+    () => buildDefaultShadeSelections('soft-rose-glow')
+  );
+  const [selectedAddonHandles, setSelectedAddonHandles] = useState<string[]>(
+    []
+  );
+  const [highlightedProductHandle, setHighlightedProductHandle] = useState<
+    string | null
+  >(null);
+
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [activeBagBundleTierId, setActiveBagBundleTierId] = useState<
+    PreorderBundleTierId | null
+  >(null);
+  const [isBagOpen, setIsBagOpen] = useState<boolean>(false);
+  const [isVipModalOpen, setIsVipModalOpen] = useState<boolean>(false);
+  const [savedVip, setSavedVip] = useState<SavedVipReservation | null>(null);
+  const [isLegalOpen, setIsLegalOpen] = useState<boolean>(false);
+  const [activeLegalTab, setActiveLegalTab] =
+    useState<LegalPolicyTab>('shipping');
+
+  const [openFaqId, setOpenFaqId] = useState<string | null>(
+    PREORDER_FAQS[0].id
+  );
+  const [showStickyMobileBar, setShowStickyMobileBar] =
+    useState<boolean>(false);
+  const [showVipRecoveryPill, setShowVipRecoveryPill] =
+    useState<boolean>(false);
+  const [vipRecoveryDismissed, setVipRecoveryDismissed] =
+    useState<boolean>(false);
+  const [matchToast, setMatchToast] = useState<string | null>(null);
+  const [challengeBanner, setChallengeBanner] = useState<{
+    headline: string;
+    personalityName?: string;
+  } | null>(null);
+  const [incomingChallengePersonality, setIncomingChallengePersonality] =
+    useState<MakeoverPersonalityId | null>(null);
+  const [incomingSharedAvatarParams, setIncomingSharedAvatarParams] =
+    useState<CharacterParameters | null>(null);
+  const [incomingSharedAvatarExtras, setIncomingSharedAvatarExtras] =
+    useState<PiggieStyleExtras | null>(null);
+
+  const activeTier =
+    PREORDER_BUNDLES.find((b) => b.id === selectedTierId) ??
+    PREORDER_BUNDLES[1];
+
+  // 1. Detect device capabilities & responsive breakpoints
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const profile = detectDeviceCapability();
+      setCapability(profile);
+    });
+    const onResize = () => {
+      setCapability(detectDeviceCapability());
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  // 1b. Parse incoming viral Challenge Links (/?challenge=... or /?c=...) & Vault returns (/?vault=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const sp = new URLSearchParams(window.location.search);
+      const rawChallenge = sp.get('challenge');
+      const rawToken = sp.get('c');
+      const rawExtras = sp.get('x');
+      const rawRef = sp.get('ref');
+      const rawVault = sp.get('vault');
+      const rawVibe = sp.get('vibe');
+
+      const profile = detectDeviceCapability();
+      const validRef =
+        rawRef && /^ref_[a-z0-9]{4,12}$/.test(rawRef) ? rawRef : undefined;
+
+      if (rawChallenge) {
+        const matched = getMakeoverPersonality(rawChallenge);
+        if (matched) {
+          setIncomingChallengePersonality(matched.id);
+          setChallengeBanner({
+            headline: `You've Been Challenged to Try ${matched.name}!`,
+            personalityName: matched.name,
+          });
+          trackPiggieEvent(
+            'referral_link_opened',
+            { deviceTier: profile.tier, isMobile: profile.isMobile },
+            {
+              source: 'shared-link',
+              ...(validRef ? { refCode: validRef } : {}),
+            }
+          );
+        }
+      } else if (rawToken) {
+        const decoded = decodePiggieShareToken(rawToken);
+        if (decoded.valid && decoded.params) {
+          setIncomingSharedAvatarParams(decoded.params);
+          const decodedExtras = decodeStyleExtrasToken(
+            rawExtras,
+            decoded.params.collectionId
+          );
+          if (decodedExtras) {
+            setIncomingSharedAvatarExtras(decodedExtras);
+          }
+          setChallengeBanner({
+            headline: "You've Been Challenged! See Your Friend's Pretty Piggie",
+          });
+          trackPiggieEvent(
+            'referral_link_opened',
+            { deviceTier: profile.tier, isMobile: profile.isMobile },
+            {
+              source: 'shared-link',
+              collectionId: decoded.params.collectionId,
+              ...(validRef ? { refCode: validRef } : {}),
+            }
+          );
+        }
+      }
+
+      if (
+        rawVault === 'glow-trio' ||
+        rawVault === 'signature-glam-vault' ||
+        rawVault === 'vip-atelier-box'
+      ) {
+        setSelectedTierId(rawVault);
+      }
+      if (
+        rawVibe === 'soft-rose-glow' ||
+        rawVibe === 'warm-honey-bronze' ||
+        rawVibe === 'editorial-24k-glam'
+      ) {
+        setActivePresetId(rawVibe);
+        setShadeSelections((prev) => ({
+          ...prev,
+          ...buildDefaultShadeSelections(rawVibe),
+        }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 2. Hydrate shared boutique cart + saved VIP reservation pass
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const rawCart = window.localStorage.getItem(CART_STORAGE_KEY);
+        if (rawCart) {
+          const parsed = JSON.parse(rawCart) as unknown;
+          const { items: sanitized, evictedCount } =
+            sanitizePersistedCart(parsed);
+          setCartItems(sanitized);
+          if (evictedCount > 0) {
+            window.localStorage.setItem(
+              CART_STORAGE_KEY,
+              JSON.stringify(sanitized)
+            );
+          }
+        }
+        const rawVip = window.localStorage.getItem(VIP_STORAGE_KEY);
+        if (rawVip) {
+          const parsedVip = JSON.parse(rawVip) as SavedVipReservation;
+          if (parsedVip?.reservationCode && parsedVip?.email) {
+            setSavedVip(parsedVip);
+          }
+        }
+      } catch {
+        // Ignore storage restrictions
+      } finally {
+        isCartHydratedRef.current = true;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isCartHydratedRef.current) return;
+    try {
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartItems));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [cartItems]);
+
+  // 3. Auto-clear bag when shopper returns from a completed live Shopify checkout
+  useEffect(() => {
+    let active = true;
+    const verifyPending = async () => {
+      try {
+        const pendingCartId = window.sessionStorage.getItem(
+          PENDING_SHOPIFY_CART_STORAGE_KEY
+        );
+        if (!pendingCartId) return;
+        const completed = await checkPendingCheckoutCompleted(pendingCartId);
+        if (completed && active) {
+          setCartItems([]);
+          setActiveBagBundleTierId(null);
+          window.localStorage.setItem(CART_STORAGE_KEY, '[]');
+          window.sessionStorage.removeItem(PENDING_SHOPIFY_CART_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore
+      }
+    };
+    verifyPending();
+    window.addEventListener('pageshow', verifyPending);
+    return () => {
+      active = false;
+      window.removeEventListener('pageshow', verifyPending);
+    };
+  }, []);
+
+  // 4. GSAP Hero Entrance & ScrollTrigger Choreography scoped to scroll container
+  useEffect(() => {
+    const scroller = scrollRootRef.current;
+    if (!scroller || capability.prefersReducedMotion) return;
+
+    gsap.registerPlugin(ScrollTrigger);
+    const ctx = gsap.context(() => {
+      // Keep above-the-fold Hero at full opacity for instant LCP; animate graceful lift only
+      gsap.from('.hero-stagger', {
+        y: 14,
+        duration: 0.62,
+        stagger: 0.06,
+        ease: 'power3.out',
+        clearProps: 'transform',
+      });
+
+      const sections = gsap.utils.toArray<HTMLElement>('.reveal-section');
+      sections.forEach((section) => {
+        gsap.from(section, {
+          y: 22,
+          opacity: 0,
+          duration: 0.68,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+          scrollTrigger: {
+            trigger: section,
+            scroller,
+            start: 'top 88%',
+            once: true,
+          },
+        });
+      });
+    }, scroller);
+
+    return () => {
+      ctx.revert();
+    };
+  }, [capability.prefersReducedMotion]);
+
+  // 5. Scroll listener for canvas wind impulse + sticky mobile preorder bar + floating VIP pill
+  useEffect(() => {
+    const scroller = scrollRootRef.current;
+    if (!scroller) return;
+
+    const handleScroll = () => {
+      const top = scroller.scrollTop;
+      const delta = top - lastScrollTopRef.current;
+      lastScrollTopRef.current = top;
+
+      canvasRef.current?.pushScrollImpulse(delta);
+      setShowStickyMobileBar(top > 420);
+      setShowVipRecoveryPill(top > 980);
+    };
+
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  // 6. Keyboard Escape support
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isLegalOpen) setIsLegalOpen(false);
+        else if (isVipModalOpen) setIsVipModalOpen(false);
+        else if (isBagOpen) setIsBagOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isLegalOpen, isVipModalOpen, isBagOpen]);
+
+  const triggerGlamBurst = useCallback(
+    (clientX: number, clientY: number, hex?: string) => {
+      canvasRef.current?.triggerGlamBurst(clientX, clientY, hex);
+    },
+    []
+  );
+
+  const scrollToSection = useCallback((sectionId: string) => {
+    const target = document.getElementById(sectionId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
+  const handleApplyVibePreset = useCallback((presetId: VibePresetId) => {
+    const preset = VIBE_SHADE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setActivePresetId(presetId);
+    setShadeSelections((prev) => ({
+      ...prev,
+      ...buildDefaultShadeSelections(presetId),
+    }));
+  }, []);
+
+  const handleSelectProductShade = useCallback(
+    (productHandle: string, shade: ProductShade) => {
+      setActivePresetId(null);
+      setShadeSelections((prev) => ({
+        ...prev,
+        [productHandle]: shade.id,
+      }));
+    },
+    []
+  );
+
+  const handleToggleAddon = useCallback((productHandle: string) => {
+    setSelectedAddonHandles((prev) =>
+      prev.includes(productHandle)
+        ? prev.filter((h) => h !== productHandle)
+        : [...prev, productHandle]
+    );
+  }, []);
+
+  const handleJumpToBundleWithProduct = useCallback((productHandle: string) => {
+    // Select the lowest tier containing this product so the shopper immediately sees it customizable
+    const matchingTier =
+      PREORDER_BUNDLES.find((b) => b.productHandles.includes(productHandle)) ??
+      PREORDER_BUNDLES[2];
+    setSelectedTierId(matchingTier.id);
+    setHighlightedProductHandle(productHandle);
+    setTimeout(() => {
+      const el = document.getElementById('shade-customizer');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    setTimeout(() => {
+      setHighlightedProductHandle((curr) =>
+        curr === productHandle ? null : curr
+      );
+    }, 3200);
+  }, []);
+
+  const handleAddSingleProductToBag = useCallback(
+    (product: BoutiqueProduct, shade: ProductShade, quantity = 1) => {
+      const authoritative = PRETTYPIGGIE_PRODUCTS.find(
+        (p) => p.id === product.id
+      );
+      if (!authoritative || !isProductPurchasable(authoritative, shade)) return;
+      const key = `${authoritative.id}::${shade.id}`;
+      setCartItems((prev) => {
+        const existing = prev.find((i) => i.key === key);
+        if (existing) {
+          return prev.map((i) =>
+            i.key === key
+              ? { ...i, quantity: Math.min(99, i.quantity + quantity) }
+              : i
+          );
+        }
+        return [
+          ...prev,
+          {
+            key,
+            productId: authoritative.id,
+            productHandle: authoritative.handle,
+            sku: shade.sku || authoritative.sku,
+            title: authoritative.title,
+            category: authoritative.category,
+            modelType: authoritative.modelType,
+            shadeId: shade.id,
+            shadeName: shade.name,
+            shadeHex: shade.hex,
+            finish: shade.finish,
+            price: authoritative.price,
+            primaryImage: authoritative.primaryImage,
+            quantity: Math.max(1, Math.min(99, quantity)),
+            shopifyVariantId: shade.shopifyVariantId,
+          },
+        ];
+      });
+    },
+    []
+  );
+
+  // Load the entire customized Preorder Bundle + selected Add-Ons cleanly into the Bag Drawer
+  const handlePreorderBundleNow = useCallback(() => {
+    const nextCart: CartItem[] = [];
+
+    for (const product of activeTier.products) {
+      const chosenShadeId = shadeSelections[product.handle];
+      const shade =
+        product.shades.find((s) => s.id === chosenShadeId) ?? product.shades[0];
+      if (!shade || !isProductPurchasable(product, shade)) continue;
+      nextCart.push({
+        key: `${product.id}::${shade.id}`,
+        productId: product.id,
+        productHandle: product.handle,
+        sku: shade.sku || product.sku,
+        title: product.title,
+        category: product.category,
+        modelType: product.modelType,
+        shadeId: shade.id,
+        shadeName: shade.name,
+        shadeHex: shade.hex,
+        finish: shade.finish,
+        price: product.price,
+        primaryImage: product.primaryImage,
+        quantity: 1,
+        shopifyVariantId: shade.shopifyVariantId,
+      });
+    }
+
+    for (const addonHandle of selectedAddonHandles) {
+      const addon = PREORDER_ADDON_PRODUCTS.find(
+        (p) => p.handle === addonHandle
+      );
+      const shade = addon?.shades[0];
+      if (!addon || !shade || !isProductPurchasable(addon, shade)) continue;
+      if (nextCart.some((c) => c.productHandle === addon.handle)) continue;
+      nextCart.push({
+        key: `${addon.id}::${shade.id}`,
+        productId: addon.id,
+        productHandle: addon.handle,
+        sku: shade.sku || addon.sku,
+        title: addon.title,
+        category: addon.category,
+        modelType: addon.modelType,
+        shadeId: shade.id,
+        shadeName: shade.name,
+        shadeHex: shade.hex,
+        finish: shade.finish,
+        price: addon.price,
+        primaryImage: addon.primaryImage,
+        quantity: 1,
+        shopifyVariantId: shade.shopifyVariantId,
+      });
+    }
+
+    setCartItems(nextCart);
+    setActiveBagBundleTierId(activeTier.id);
+    setIsBagOpen(true);
+  }, [activeTier, shadeSelections, selectedAddonHandles]);
+
+  const handleUpdateQuantity = useCallback((key: string, quantity: number) => {
+    if (quantity <= 0) {
+      setCartItems((prev) => prev.filter((item) => item.key !== key));
+      return;
+    }
+    setCartItems((prev) =>
+      prev.flatMap((item) => {
+        if (item.key !== key) return [item];
+        const authoritative = PRETTYPIGGIE_PRODUCTS.find(
+          (p) => p.id === item.productId
+        );
+        if (!isProductPurchasable(authoritative)) return [];
+        return [{ ...item, quantity: Math.min(99, quantity) }];
+      })
+    );
+  }, []);
+
+  const handleRemoveItem = useCallback((key: string) => {
+    setCartItems((prev) => prev.filter((item) => item.key !== key));
+  }, []);
+
+  const handleClearCart = useCallback(() => {
+    setCartItems([]);
+    setActiveBagBundleTierId(null);
+  }, []);
+
+  const handleSavedVipReservation = useCallback(
+    (reservation: SavedVipReservation) => {
+      setSavedVip(reservation);
+      try {
+        window.localStorage.setItem(
+          VIP_STORAGE_KEY,
+          JSON.stringify(reservation)
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
+    },
+    []
+  );
+
+  const handleMatchAvatarToVault = useCallback(
+    (
+      tierId: PreorderBundleTierId,
+      presetId: VibePresetId,
+      collectionName: string
+    ) => {
+      setSelectedTierId(tierId);
+      handleApplyVibePreset(presetId);
+      const msg = `${collectionName} matched to your Preorder Vault shades!`;
+      setMatchToast(msg);
+      setTimeout(() => {
+        setMatchToast((curr) => (curr === msg ? null : curr));
+      }, 3600);
+      setTimeout(() => {
+        const el = document.getElementById('shade-customizer');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    },
+    [handleApplyVibePreset]
+  );
+
+  const handleOpenLegal = useCallback((tab: LegalPolicyTab) => {
+    setActiveLegalTab(tab);
+    setIsLegalOpen(true);
+  }, []);
+
+  const totalBagCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const selectedAddonsTotal = PREORDER_ADDON_PRODUCTS.filter((p) =>
+    selectedAddonHandles.includes(p.handle)
+  ).reduce((sum, p) => sum + p.price, 0);
+  const activeVaultTotal = Number(
+    (activeTier.preorderPrice + selectedAddonsTotal).toFixed(2)
+  );
+
+  return (
+    <div
+      id="preorder-scroll-root"
+      ref={scrollRootRef}
+      className="atelier-porcelain-bg piggie-scrollbar relative h-[100dvh] w-full overflow-y-auto overflow-x-hidden text-piggie-950"
+    >
+      {/* Interactive 60fps 2D Falling Makeup Art & Sparkle Physics Layer */}
+      <FallingMakeupArtCanvas
+        ref={canvasRef}
+        isPaused={isMotionPaused}
+        prefersReducedMotion={capability.prefersReducedMotion}
+        performanceTier={capability.tier}
+      />
+
+      {/* Incoming Viral Friend Challenge Welcome Banner (/?challenge= or /?c=) */}
+      {challengeBanner && (
+        <div
+          role="region"
+          aria-label="Pretty Piggie friend challenge banner"
+          className="relative z-30 border-b border-rosegold/60 bg-gradient-to-r from-piggie-950 via-[#5A1830] to-piggie-900 px-3 py-2.5 text-white shadow-md sm:px-6"
+        >
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Sparkles className="h-4 w-4 shrink-0 text-rosegold-champagne" />
+              <p className="truncate text-xs font-extrabold sm:text-sm">
+                {challengeBanner.headline}{' '}
+                <span className="hidden font-medium text-piggie-200 md:inline">
+                  Make yours free &amp; unlock up to 20% off Batch #1 Vaults.
+                </span>
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => scrollToSection('makeover-studio')}
+                className="min-h-[36px] rounded-full bg-gradient-to-r from-piggie-400 to-rosegold-champagne px-3.5 text-[11px] font-extrabold text-piggie-950 shadow-sm transition hover:brightness-105 active:scale-95"
+              >
+                Accept Challenge →
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('bundle-studio')}
+                className="hidden min-h-[36px] rounded-full border border-white/30 bg-white/10 px-3 text-[11px] font-bold text-white transition hover:bg-white/20 sm:inline-flex sm:items-center"
+              >
+                Shop Vaults
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss challenge banner"
+                onClick={() => setChallengeBanner(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1. Sticky Luxury Header, Editorial Hero Key-Art Stage & Infinite Marquee */}
+      <PreorderHeroStage
+        bagCount={totalBagCount}
+        isMotionPaused={isMotionPaused}
+        hasVipPass={Boolean(savedVip)}
+        vipCode={savedVip?.reservationCode}
+        onToggleMotion={() => setIsMotionPaused((prev) => !prev)}
+        onOpenBag={() => setIsBagOpen(true)}
+        onOpenVipModal={() => setIsVipModalOpen(true)}
+        onScrollToSection={scrollToSection}
+        onGlamBurst={triggerGlamBurst}
+      />
+
+      <main className="relative z-20">
+        {/* 2. Sensory Pigment Ribbon & Interactive Tap-to-Inspect Studio Hotspots */}
+        <SensorySwatchShowcase
+          onJumpToBundleWithProduct={handleJumpToBundleWithProduct}
+          onGlamBurst={triggerGlamBurst}
+        />
+
+        {/* 3. High-Conversion 3-Tier Preorder Bundle Studio + Shade Customizer */}
+        <PreorderBundleStudio
+          selectedTierId={selectedTierId}
+          activePresetId={activePresetId}
+          shadeSelections={shadeSelections}
+          selectedAddonHandles={selectedAddonHandles}
+          highlightedProductHandle={highlightedProductHandle}
+          onSelectTier={setSelectedTierId}
+          onApplyVibePreset={handleApplyVibePreset}
+          onSelectProductShade={handleSelectProductShade}
+          onToggleAddon={handleToggleAddon}
+          onPreorderNow={handlePreorderBundleNow}
+          onOpenVipModal={() => setIsVipModalOpen(true)}
+          onGlamBurst={triggerGlamBurst}
+        />
+
+        {/* 4. Unified Pretty Piggie Makeover Studio (AI Pixar Makeover + Instant Free Algorithm -> Viral Posters -> Preorder Vaults) */}
+        <UnifiedPreorderMakeoverSection
+          supportsWebGL={capability.supportsWebGL}
+          prefersReducedMotion={capability.prefersReducedMotion}
+          dpr={capability.dpr}
+          initialChallengePersonality={incomingChallengePersonality}
+          initialSharedAvatarParams={incomingSharedAvatarParams}
+          initialSharedAvatarExtras={incomingSharedAvatarExtras}
+          onMatchLookToVault={handleMatchAvatarToVault}
+          onGlamBurst={triggerGlamBurst}
+        />
+
+        {/* Editorial Atelier Craft Banner (Pure Brand Immersion — Stays On Preorder Funnel) */}
+        <section className="reveal-section mx-auto max-w-7xl px-4 pb-6 pt-2 sm:px-6 md:px-8">
+          <div className="overflow-hidden rounded-[2rem] border border-piggie-200/90 bg-white/95 shadow-card-lift backdrop-blur-xl">
+            <div className="grid grid-cols-1 items-center lg:grid-cols-12">
+              <div className="relative lg:col-span-5">
+                <img
+                  src="/preorder/craft-ritual-illustration.jpg"
+                  alt="Dreamy 2D Parisian blush-pink Pretty Piggie beauty vanity mirror with halo LED glow, brushes, and drifting petals"
+                  loading="lazy"
+                  className="aspect-[4/3] h-full w-full object-cover"
+                />
+              </div>
+
+              <div className="p-6 sm:p-8 lg:col-span-7 lg:p-10">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-rosegold-light/70 px-3 py-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-piggie-900">
+                  <Sparkles className="h-3 w-3 text-piggie-600" />
+                  <span>The Pretty Piggie Atelier Standard</span>
+                </span>
+                <h2 className="mt-3 font-serif text-2xl font-bold leading-tight text-piggie-950 sm:text-3xl">
+                  Curated Once. Delivered Ready to Wear.
+                </h2>
+                <p className="mt-2.5 text-sm leading-relaxed text-piggie-800 sm:text-[15px]">
+                  Every Batch #1 vault pairs full-size color cosmetics and
+                  artistry tools selected strictly from our{' '}
+                  <strong className="text-piggie-950">
+                    {CATALOG_RECONCILIATION.verifiedInStock} verified in-stock
+                    formulas
+                  </strong>
+                  —complete with transparent INCI ingredient disclosures,
+                  bilingual safety advisories, and Free U.S. Express Shipping on
+                  every vault.
+                </p>
+                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      triggerGlamBurst(e.clientX, e.clientY, '#DF648F');
+                      scrollToSection('bundle-studio');
+                    }}
+                    className="btn-luxury-sheen inline-flex min-h-[46px] items-center gap-2 rounded-full bg-piggie-950 px-5 text-xs font-bold text-white shadow-md transition hover:bg-piggie-800 active:scale-95 sm:text-sm"
+                  >
+                    <span>Compare All 3 Preorder Vaults</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsVipModalOpen(true)}
+                    className="inline-flex min-h-[46px] items-center gap-1.5 rounded-full border border-piggie-300 bg-piggie-50/75 px-4 text-xs font-bold text-piggie-950 transition hover:bg-piggie-100"
+                  >
+                    <BookmarkCheck className="h-4 w-4 text-piggie-600" />
+                    <span>Hold Founders Code Free</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 5. Objection-Crushing FAQ Accordion */}
+        <section
+          id="preorder-faq"
+          className="reveal-section mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-14 md:px-8"
+        >
+          <div className="text-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-piggie-200 bg-white/95 px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-piggie-700">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Transparent Answers</span>
+            </span>
+            <h2 className="mt-3 font-serif text-2xl font-bold text-piggie-950 sm:text-3xl lg:text-4xl">
+              Batch #1 Preorder Questions
+            </h2>
+          </div>
+
+          <div className="mt-6 space-y-2.5 sm:mt-8">
+            {PREORDER_FAQS.map((faq) => {
+              const isOpen = openFaqId === faq.id;
+              return (
+                <div
+                  key={faq.id}
+                  className="overflow-hidden rounded-2xl border border-piggie-200/90 bg-white/95 shadow-sm backdrop-blur-md"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setOpenFaqId((curr) => (curr === faq.id ? null : faq.id))
+                    }
+                    className="flex min-h-[56px] w-full items-center justify-between gap-4 px-5 py-3.5 text-left text-sm font-bold text-piggie-950 transition hover:bg-piggie-50/70 sm:text-[15px]"
+                  >
+                    <span>{faq.question}</span>
+                    {isOpen ? (
+                      <ChevronUp className="h-4 w-4 shrink-0 text-piggie-600" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-piggie-600" />
+                    )}
+                  </button>
+                  {isOpen && (
+                    <div className="border-t border-piggie-100 px-5 py-4 text-xs leading-relaxed text-piggie-800 sm:text-sm">
+                      {faq.answer}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 6. Final High-Intent Preorder Closing Banner */}
+        <section className="reveal-section mx-auto max-w-6xl px-4 pb-12 pt-4 sm:px-6 md:px-8">
+          <div className="relative overflow-hidden rounded-[2rem] border border-rosegold/60 bg-gradient-to-br from-piggie-950 via-[#471427] to-piggie-900 px-6 py-10 text-center text-white shadow-luxury-glass sm:px-10 sm:py-14">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-rosegold-champagne ring-1 ring-white/20">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Batch #1 Founders Allocation</span>
+            </span>
+            <h2 className="mx-auto mt-3 max-w-2xl font-serif text-2xl font-bold leading-tight sm:text-4xl">
+              Lock In Your {activeTier.name} Before Batch #1 Closes
+            </h2>
+            <p className="mx-auto mt-3 max-w-xl text-xs leading-relaxed text-piggie-200 sm:text-sm">
+              Save {activeTier.discountPercent}% with code{' '}
+              <code className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-rosegold-champagne">
+                {activeTier.discountCode}
+              </code>{' '}
+              plus Free U.S. Express Shipping automatically unlocked at checkout.
+            </p>
+            <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={(e) => {
+                  triggerGlamBurst(e.clientX, e.clientY, '#DF648F');
+                  handlePreorderBundleNow();
+                }}
+                className="btn-luxury-sheen flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-piggie-400 via-piggie-300 to-rosegold-champagne px-7 py-3.5 text-sm font-extrabold text-piggie-950 shadow-rose-glow transition hover:brightness-105 active:scale-[0.98] sm:w-auto"
+              >
+                <span>
+                  Preorder {activeTier.shortName} — ${activeVaultTotal.toFixed(2)}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsVipModalOpen(true)}
+                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full border border-white/30 bg-white/10 px-6 py-3 text-xs font-bold text-white transition hover:bg-white/20 sm:w-auto sm:text-sm"
+              >
+                <BookmarkCheck className="h-4 w-4 text-rosegold-champagne" />
+                <span>Reserve VIP Early Access Free</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Luxury Compliance Footer (extra mobile bottom clearance for sticky thumb-zone bar) */}
+      <footer className="relative z-20 border-t border-piggie-200/80 bg-white/90 px-4 pb-28 pt-10 backdrop-blur-xl sm:px-6 md:px-8 md:pb-12">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 md:flex-row">
+          <div className="flex items-center gap-3">
+            <img
+              src="/brand/prettypiggie-logo.png"
+              alt="Pretty Piggie Makeup"
+              className="h-11 w-11 rounded-full border border-piggie-200 bg-white object-contain p-0.5 shadow-sm"
+            />
+            <div>
+              <p className="font-serif text-base font-bold text-piggie-950">
+                Pretty Piggie Makeup
+              </p>
+              <p className="text-[11px] text-piggie-700">
+                U.S. Launch Scope (50 States &amp; D.C.) •{' '}
+                {CATALOG_RECONCILIATION.verifiedInStock} Verified In-Stock Icons
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-semibold text-piggie-800">
+            {[
+              ['sensory-showcase', 'Inside the Art'],
+              ['bundle-studio', 'Preorder Vaults'],
+              ['shade-customizer', 'Customize Shades'],
+              ['makeover-studio', 'Makeover Studio'],
+              ['preorder-faq', 'FAQ'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => scrollToSection(id)}
+                className="py-1 hover:text-piggie-950 hover:underline"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] font-semibold text-piggie-700">
+            {(
+              [
+                ['shipping', 'Shipping & Returns'],
+                ['safety', 'Cosmetic Safety'],
+                ['privacy', 'Privacy'],
+                ['terms', 'Terms'],
+                ['accessibility', 'Accessibility'],
+              ] as Array<[LegalPolicyTab, string]>
+            ).map(([tab, label]) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => handleOpenLegal(tab)}
+                className="min-h-[36px] px-1 underline-offset-2 hover:text-piggie-950 hover:underline"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </footer>
+
+      {/* =====================================================================
+          MOBILE STICKY THUMB-ZONE PREORDER BAR (Safe-Area Aware, <768px Only)
+         ===================================================================== */}
+      {showStickyMobileBar && !isBagOpen && !isVipModalOpen && !isLegalOpen && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-piggie-200/90 bg-white/95 px-3 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(38,11,21,0.14)] backdrop-blur-xl md:hidden">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[11px] font-extrabold text-piggie-950">
+                {activeTier.shortName} ({activeTier.discountPercent}% Off)
+              </p>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <span className="text-sm font-extrabold tabular-nums text-piggie-700">
+                  ${activeVaultTotal.toFixed(2)}
+                </span>
+                <span className="text-[10px] font-semibold text-emerald-700">
+                  • Free U.S. Ship
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                triggerGlamBurst(e.clientX, e.clientY, '#DF648F');
+                handlePreorderBundleNow();
+              }}
+              className="btn-luxury-sheen flex min-h-[46px] shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-piggie-950 via-piggie-800 to-piggie-700 px-4 text-xs font-extrabold text-white shadow-md active:scale-95"
+            >
+              <span>Preorder Vault</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-Intrusive Floating VIP Recovery Pill (Desktop/Tablet Only) */}
+      {showVipRecoveryPill &&
+        !savedVip &&
+        !vipRecoveryDismissed &&
+        !isBagOpen &&
+        !isVipModalOpen && (
+          <div className="animate-toast-pop fixed bottom-5 right-5 z-40 hidden items-center gap-2 rounded-full border border-rosegold/70 bg-piggie-950/95 py-2 pl-4 pr-2 text-xs text-white shadow-luxury-glass backdrop-blur-xl md:flex">
+            <BookmarkCheck className="h-4 w-4 shrink-0 text-rosegold-champagne" />
+            <button
+              type="button"
+              onClick={() => setIsVipModalOpen(true)}
+              className="font-bold text-piggie-50 hover:text-white"
+            >
+              Hold your {activeTier.discountPercent}% Founders code free →
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss VIP reminder"
+              onClick={() => setVipRecoveryDismissed(true)}
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-piggie-200 hover:bg-white/20 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+      {/* Avatar-to-Vault Match Toast */}
+      {matchToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-toast-pop fixed left-1/2 top-20 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-full border border-rosegold/70 bg-piggie-950/95 px-5 py-3 text-center text-xs font-bold text-white shadow-luxury-glass backdrop-blur-xl"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-rosegold-champagne" />
+            <span>{matchToast}</span>
+          </span>
+        </div>
+      )}
+
+      {/* Persistent Shopping Bag & Shopify Checkout Drawer */}
+      <ShoppingBagDrawer
+        isOpen={isBagOpen}
+        items={cartItems}
+        allProducts={PRETTYPIGGIE_PRODUCTS}
+        activeBundleTierId={activeBagBundleTierId}
+        mode="preorder"
+        onClose={() => setIsBagOpen(false)}
+        onUpdateQuantity={handleUpdateQuantity}
+        onRemoveItem={handleRemoveItem}
+        onQuickAddToBag={(product, shade) =>
+          handleAddSingleProductToBag(product, shade, 1)
+        }
+        onSelectProduct={(product) => {
+          setIsBagOpen(false);
+          handleJumpToBundleWithProduct(product.handle);
+        }}
+        onClearCart={handleClearCart}
+        onOpenLegal={handleOpenLegal}
+      />
+
+      {/* Hybrid VIP Early-Access Reservation Modal */}
+      <PreorderVipModal
+        isOpen={isVipModalOpen}
+        activeTier={activeTier}
+        shadeSelections={shadeSelections}
+        savedReservation={savedVip}
+        onClose={() => setIsVipModalOpen(false)}
+        onSavedReservation={handleSavedVipReservation}
+        onUpgradeToCheckout={handlePreorderBundleNow}
+        onGlamBurst={triggerGlamBurst}
+      />
+
+      {/* FDA / MoCRA Safety, Shipping, Privacy, Terms & Accessibility Modal */}
+      <LegalComplianceModal
+        isOpen={isLegalOpen}
+        activeTab={activeLegalTab}
+        onSelectTab={setActiveLegalTab}
+        onClose={() => setIsLegalOpen(false)}
+      />
+    </div>
+  );
+}

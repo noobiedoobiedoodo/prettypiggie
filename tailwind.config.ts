@@ -65,11 +65,33 @@ const config: Config = {
           '0%': { opacity: '0', transform: 'translateY(14px) scale(0.97)' },
           '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
         },
+        'marquee-scroll': {
+          '0%': { transform: 'translate3d(0, 0, 0)' },
+          '100%': { transform: 'translate3d(-50%, 0, 0)' },
+        },
+        'float-slow': {
+          '0%, 100%': { transform: 'translate3d(0, 0, 0) rotate(0deg)' },
+          '50%': { transform: 'translate3d(0, -10px, 0) rotate(0.8deg)' },
+        },
+        'foil-shimmer': {
+          '0%': { backgroundPosition: '0% 50%' },
+          '50%': { backgroundPosition: '100% 50%' },
+          '100%': { backgroundPosition: '0% 50%' },
+        },
+        'hotspot-ping': {
+          '0%': { transform: 'scale(0.95)', opacity: '0.85' },
+          '70%': { transform: 'scale(1.85)', opacity: '0' },
+          '100%': { transform: 'scale(1.85)', opacity: '0' },
+        },
       },
       animation: {
         'sheet-up': 'sheet-up 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
         'drawer-in': 'drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
         'toast-pop': 'toast-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
+        'marquee-scroll': 'marquee-scroll 30s linear infinite',
+        'float-slow': 'float-slow 6.5s ease-in-out infinite',
+        'foil-shimmer': 'foil-shimmer 7s ease-in-out infinite',
+        'hotspot-ping': 'hotspot-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite',
       },
       boxShadow: {
         'rose-glow': '0 0 30px -5px rgba(244, 182, 203, 0.55)',

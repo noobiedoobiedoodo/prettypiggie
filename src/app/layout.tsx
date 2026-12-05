@@ -3,31 +3,31 @@ import './globals.css';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://prettypiggie.com'),
-  title: 'PrettyPiggie.com — Immersive 3D Virtual Makeup Boutique',
+  title: 'PrettyPiggie.com — Batch #1 Luxury Makeup Preorder Vaults',
   description:
-    'Explore Pretty Piggie Makeup’s mobile-first 3D virtual beauty world. Step into our blush-pink luxury showroom, inspect 360° 3D lipsticks and compacts, try live shades, and shop effortlessly.',
+    'Discover Pretty Piggie Makeup’s Batch #1 Preorder Atelier. Customize full-size blush, luminizer, bronzer, eye & tool vaults with up to 20% Founders savings and Free U.S. Shipping.',
   openGraph: {
-    title: 'PrettyPiggie.com — 3D Virtual Makeup Boutique',
+    title: 'PrettyPiggie.com — Batch #1 Luxury Makeup Preorder Vaults',
     description:
-      'Step inside Pretty Piggie Makeup’s futuristic blush-pink & rose-gold 3D makeup store.',
+      'Beauty that falls into place. Customize your Pretty Piggie Founders Preorder Vault and unlock up to 20% savings + Free U.S. Shipping.',
     type: 'website',
     url: 'https://prettypiggie.com',
     siteName: 'Pretty Piggie Makeup',
     images: [
       {
-        url: '/design-reference/rotunda-chandelier.png',
+        url: '/preorder/hero-atelier-keyart.jpg',
         width: 1200,
-        height: 630,
-        alt: 'Pretty Piggie Makeup 3D Virtual Boutique Rotunda',
+        height: 900,
+        alt: 'Pretty Piggie Makeup Batch #1 Preorder Editorial Artwork',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'PrettyPiggie.com — 3D Virtual Makeup Boutique',
+    title: 'PrettyPiggie.com — Batch #1 Luxury Makeup Preorder Vaults',
     description:
-      'Step inside Pretty Piggie Makeup’s futuristic blush-pink & rose-gold 3D makeup store.',
-    images: ['/design-reference/rotunda-chandelier.png'],
+      'Customize your Pretty Piggie Founders Preorder Vault and save up to 20% with Free U.S. Express Shipping.',
+    images: ['/preorder/hero-atelier-keyart.jpg'],
   },
 };
 

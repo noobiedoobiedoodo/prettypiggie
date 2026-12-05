@@ -1,5 +1,5 @@
-import { PrettyPiggieBoutiqueApp } from '@/components/PrettyPiggieBoutiqueApp';
+import { PreorderLandingPage } from '@/components/preorder/PreorderLandingPage';
 
 export default function HomePage() {
-  return <PrettyPiggieBoutiqueApp />;
+  return <PreorderLandingPage />;
 }

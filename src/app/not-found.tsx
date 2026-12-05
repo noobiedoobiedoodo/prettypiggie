@@ -16,21 +16,21 @@ export default function NotFound() {
           Return to Pretty Piggie Makeup
         </h1>
         <p className="mt-2 text-xs leading-relaxed text-piggie-700">
-          The page you requested does not exist. Explore our 3D virtual showroom
-          or browse the full 2D catalog.
+          The page you requested does not exist. Return to our Batch #1 Preorder
+          Atelier to customize your Pretty Piggie bundle and try your Glam Avatar.
         </p>
         <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
           <Link
             href="/"
             className="rounded-full bg-piggie-950 px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-piggie-800"
           >
-            Enter 3D Showroom
+            Explore Preorder Vaults
           </Link>
           <Link
-            href="/?mode=2d"
+            href="/#glam-avatar-studio"
             className="rounded-full border border-piggie-200 bg-piggie-50 px-5 py-2.5 text-xs font-bold text-piggie-900 hover:bg-piggie-100"
           >
-            Browse 2D Catalog
+            Try Glam Avatar
           </Link>
         </div>
       </div>

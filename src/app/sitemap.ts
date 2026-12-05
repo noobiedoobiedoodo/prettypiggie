@@ -15,13 +15,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1,
     },
     {
-      url: `${baseUrl}/?mode=2d`,
+      url: `${baseUrl}/boutique`,
       lastModified: new Date(),
       changeFrequency: 'weekly',
-      priority: 0.8,
+      priority: 0.9,
     },
     ...eligibleProducts.map((product) => ({
-      url: `${baseUrl}/?product=${encodeURIComponent(product.handle)}`,
+      url: `${baseUrl}/boutique?product=${encodeURIComponent(product.handle)}`,
       lastModified: new Date(),
       changeFrequency: 'weekly' as const,
       priority: 0.7,
