@@ -82,12 +82,12 @@ export function buildViralShareCaption(
   if (extras) {
     const persona = computePiggiePersona(params, extras);
     if (customHeadline) {
-      return `My Pretty Piggie™ cover just dropped — "${customHeadline}" (${persona.title})! 💗🐷✨ Make your free magazine cover at PrettyPiggie.com #MyPrettyPiggie`;
+      return `Pretty Piggie put me on the cover as "${persona.title}" (${persona.glamScore}) — "${customHeadline}" 💅🐷 Takes 10 sec free — what beauty era do you get? PrettyPiggie.com #MyPrettyPiggie`;
     }
-    return `I got ${persona.title}! 💗🐷✨ What's YOUR Pretty Piggie? Make yours free at PrettyPiggie.com #MyPrettyPiggie`;
+    return `Pretty Piggie put me on the cover as "${persona.title}" (${persona.glamScore}) 💅🐷 Takes 10 sec free — what beauty era do you get? PrettyPiggie.com #MyPrettyPiggie`;
   }
   const preset = getMakeupPreset(params.collectionId);
-  return `Meet my ${preset.name}! 💗🐷 What's yours? Create yours free at PrettyPiggie.com #MyPrettyPiggie`;
+  return `Meet my ${preset.name}! 💅🐷 Takes 10 sec free — what's yours? PrettyPiggie.com #MyPrettyPiggie`;
 }
 
 export function triggerPngDownload(creation: ExportedPiggieCreation): void {

@@ -170,10 +170,10 @@ export function PreorderVipModal({
                 id="vip-modal-title"
                 className="font-serif text-lg font-bold text-piggie-950"
               >
-                VIP Batch #1 Early Access
+                Save My Custom Shade Palette Free
               </h2>
               <p className="text-[11px] font-medium text-piggie-600">
-                Hold your shades &amp; Founders code free — zero payment today
+                Lock in your shades + {activeTier.discountCode} ({activeTier.discountPercent}% off) — zero payment today
               </p>
             </div>
           </div>
@@ -374,8 +374,8 @@ export function PreorderVipModal({
                 <Sparkles className="h-4 w-4 text-rosegold-champagne" />
                 <span>
                   {isSubmitting
-                    ? 'Reserving Your VIP Pass…'
-                    : `Save My ${activeTier.discountPercent}% VIP Pass Free`}
+                    ? 'Saving Your Palette & Code…'
+                    : `Save My Shades & ${activeTier.discountPercent}% Code Free`}
                 </span>
               </button>
 

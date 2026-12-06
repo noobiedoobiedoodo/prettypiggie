@@ -43,6 +43,15 @@ export interface AppliedBundleSummary {
   discountAmount: number;
 }
 
+export interface AppliedGamePromoSummary {
+  code: string;
+  tierId: string;
+  tierLabel: string;
+  discountPercent: number;
+  discountAmount: number;
+  fulfillmentMode: 'shopify-admin-live' | 'site-verified-preview';
+}
+
 export interface CheckoutSessionResult {
   mode: 'shopify-live' | 'shopify-preview';
   isSimulatedPreview: boolean;
@@ -52,9 +61,12 @@ export interface CheckoutSessionResult {
   guestEmail?: string;
   marketingConsentRecorded?: boolean;
   bundleApplied?: AppliedBundleSummary | null;
+  promoApplied?: AppliedGamePromoSummary | null;
+  promoDeferredForBundle?: boolean;
   totals?: {
     subtotal: number;
     bundleDiscount?: number;
+    promoDiscount?: number;
     shippingCost: number;
     total: number;
     currency: string;
@@ -71,7 +83,8 @@ export async function initiateShopifyCheckout(
   items: CartItem[],
   guestEmail?: string,
   marketingOptIn = false,
-  bundleTierId?: string | null
+  bundleTierId?: string | null,
+  gamePromo?: { code: string; promoToken?: string } | null
 ): Promise<CheckoutSessionResult> {
   const localValidation = validateCartForCheckout(items);
   if (!localValidation.ok) {
@@ -109,6 +122,12 @@ export async function initiateShopifyCheckout(
       marketingOptIn: Boolean(marketingOptIn),
       shippingCountry: 'US',
       ...(bundleTierId ? { bundleTierId } : {}),
+      ...(gamePromo?.code
+        ? {
+            promoCode: gamePromo.code,
+            ...(gamePromo.promoToken ? { promoToken: gamePromo.promoToken } : {}),
+          }
+        : {}),
     }),
   });
 
@@ -124,9 +143,12 @@ export async function initiateShopifyCheckout(
     guestEmail?: string;
     marketingConsentRecorded?: boolean;
     bundleApplied?: AppliedBundleSummary | null;
+    promoApplied?: AppliedGamePromoSummary | null;
+    promoDeferredForBundle?: boolean;
     totals?: {
       subtotal: number;
       bundleDiscount?: number;
+      promoDiscount?: number;
       shippingCost: number;
       total: number;
       currency: string;
@@ -152,6 +174,8 @@ export async function initiateShopifyCheckout(
     guestEmail: payload.guestEmail,
     marketingConsentRecorded: Boolean(payload.marketingConsentRecorded),
     bundleApplied: payload.bundleApplied ?? null,
+    promoApplied: payload.promoApplied ?? null,
+    promoDeferredForBundle: Boolean(payload.promoDeferredForBundle),
     totals: payload.totals,
     notice: payload.notice,
   };

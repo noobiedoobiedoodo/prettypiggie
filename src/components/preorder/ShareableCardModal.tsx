@@ -62,6 +62,8 @@ export interface ShareableCardModalProps {
   matchedSwatches?: Array<{ name: string; hex: string }>;
   selfiePreviewUrl?: string | null;
   matchedVaultLabel: string;
+  matchedDiscountCode?: string;
+  matchedDiscountPercent?: number;
   onPreorderMatchedVault: () => void;
 }
 
@@ -77,6 +79,8 @@ export function ShareableCardModal({
   matchedSwatches,
   selfiePreviewUrl,
   matchedVaultLabel,
+  matchedDiscountCode = 'PIGGIE15',
+  matchedDiscountPercent = 15,
   onPreorderMatchedVault,
 }: ShareableCardModalProps) {
   const [format, setFormat] = useState<PiggieSocialFormat>('9:16');
@@ -98,6 +102,7 @@ export function ShareableCardModal({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [captionCopied, setCaptionCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [hasExportedCover, setHasExportedCover] = useState(false);
 
   const activeExtras =
     extras ?? createDefaultStyleExtras(characterParams.collectionId);
@@ -229,10 +234,12 @@ export function ShareableCardModal({
       coverConfig
     );
     if (outcome.status === 'shared-native') {
+      setHasExportedCover(true);
       setFeedback(
         'Shared! Tag #MyPrettyPiggie so friends can make their own cover at PrettyPiggie.com 💗'
       );
     } else if (outcome.status === 'fallback-downloaded') {
+      setHasExportedCover(true);
       setFeedback(outcome.message);
     }
   }, [creation, characterParams, activeExtras, coverConfig]);
@@ -261,7 +268,7 @@ export function ShareableCardModal({
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2200);
       setFeedback(
-        'Zero-PII challenge link copied! Friends can remix your look on PrettyPiggie.com (your name stays private on your PNG).'
+        'Challenge link copied! Drop it in your group chat (your name stays private on your cover).'
       );
     } catch {
       setFeedback(`Challenge link: ${url}`);
@@ -541,7 +548,11 @@ export function ShareableCardModal({
                 <button
                   type="button"
                   disabled={!creation || isRendering}
-                  onClick={() => creation && triggerPngDownload(creation)}
+                  onClick={() => {
+                    if (!creation) return;
+                    triggerPngDownload(creation);
+                    setHasExportedCover(true);
+                  }}
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-piggie-950 px-5 text-xs font-extrabold text-white shadow-sm transition hover:bg-piggie-800 active:scale-95 disabled:opacity-50"
                 >
                   <Download className="h-4 w-4" />
@@ -586,24 +597,42 @@ export function ShareableCardModal({
               )}
             </div>
 
-            {/* Bottom Preorder Conversion Bridge */}
+            {/* Bottom Preorder Conversion Bridge + Post-Share Founders Discount Unlock */}
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onPreorderMatchedVault();
               }}
-              className="flex min-h-[50px] w-full items-center justify-between gap-2 rounded-2xl bg-gradient-to-r from-piggie-950 via-[#471427] to-piggie-900 px-4 py-2.5 text-left text-white shadow-md transition hover:brightness-110 active:scale-[0.98]"
+              className={`btn-luxury-sheen flex min-h-[54px] w-full items-center justify-between gap-2 rounded-2xl px-4 py-3 text-left shadow-md transition hover:brightness-110 active:scale-[0.98] ${
+                hasExportedCover
+                  ? 'bg-gradient-to-r from-piggie-500 via-piggie-400 to-rosegold-champagne text-piggie-950 ring-2 ring-piggie-300'
+                  : 'bg-gradient-to-r from-piggie-950 via-[#471427] to-piggie-900 text-white'
+              }`}
             >
               <div className="min-w-0">
-                <span className="block text-[9px] font-extrabold uppercase tracking-[0.15em] text-rosegold-champagne">
-                  Wear Your Exact Cover Look
+                <span
+                  className={`block text-[9.5px] font-extrabold uppercase tracking-[0.14em] ${
+                    hasExportedCover
+                      ? 'text-piggie-950'
+                      : 'text-rosegold-champagne'
+                  }`}
+                >
+                  {hasExportedCover
+                    ? `Cover Saved! Code ${matchedDiscountCode} (${matchedDiscountPercent}% Off + Free Ship) Ready`
+                    : `Add Your Matched Shades • Code ${matchedDiscountCode} Applied`}
                 </span>
-                <span className="block truncate text-xs font-bold text-white">
-                  Preorder {matchedVaultLabel}
+                <span className="block truncate text-xs font-extrabold">
+                  Add {matchedVaultLabel} to Bag
                 </span>
               </div>
-              <ArrowRight className="h-4 w-4 shrink-0 text-rosegold-champagne" />
+              <ArrowRight
+                className={`h-4 w-4 shrink-0 ${
+                  hasExportedCover
+                    ? 'text-piggie-950'
+                    : 'text-rosegold-champagne'
+                }`}
+              />
             </button>
           </div>
         </div>

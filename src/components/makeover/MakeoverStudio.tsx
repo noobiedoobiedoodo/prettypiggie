@@ -51,7 +51,16 @@ export function MakeoverStudio() {
   }, []);
 
   const handleNavigateToMatchedVault = useCallback(
-    (tierId: PreorderBundleTierId, presetId: VibePresetId) => {
+    (
+      tierId: PreorderBundleTierId,
+      presetId: VibePresetId,
+      _lookName?: string,
+      _customShadeMap?: Record<string, string>,
+      _openBagImmediately?: boolean
+    ) => {
+      void _lookName;
+      void _customShadeMap;
+      void _openBagImmediately;
       router.push(
         `/?vault=${encodeURIComponent(tierId)}&vibe=${encodeURIComponent(
           presetId

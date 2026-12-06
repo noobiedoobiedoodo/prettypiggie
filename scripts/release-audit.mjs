@@ -260,6 +260,7 @@ async function runStaticAndBundleGates(checks) {
       '73904-BLNK-',
       'images.blankabrand.com',
       'SHOPIFY_ADMIN_ACCESS_TOKEN',
+      'GAME_PROMO_SIGNING_SECRET',
       'SHOPIFY_STOREFRONT_ACCESS_TOKEN',
       'SHOPIFY_WEBHOOK_SECRET',
       'GEMINI_API_KEY',
@@ -1616,6 +1617,436 @@ async function runLiveHttpAndAdversarialGates(baseUrl, checks) {
       tokenRootStatus: tokenRootRes.status,
     }
   );
+
+  // ==========================================================================
+  // PRETTY PIGGIES: THE GAME & HARDENED SERVER-SIDE ANTI-CHEAT (CHECKS #30 - #31)
+  // ==========================================================================
+
+  // Check #30: /game Route, Facebook Open Graph Metadata, OG Banner & Camera Permissions Isolation
+  const gamePageRes = await fetch(`${baseUrl}/game`);
+  const gamePageHtml = await gamePageRes.text();
+  const gamePerms = (gamePageRes.headers.get('permissions-policy') || '').trim();
+  const gameOgRes = await fetch(`${baseUrl}/game/pretty-piggies-game-og.jpg`);
+  const gameOgBytes = (await gameOgRes.arrayBuffer()).byteLength;
+
+  recordCheck(
+    checks,
+    'PRETTY_PIGGIES_GAME_ROUTE_AND_FACEBOOK_OG',
+    gamePageRes.status === 200 &&
+      gamePageHtml.includes('Pretty Piggies') &&
+      gamePageHtml.includes('og:title') &&
+      gamePageHtml.includes('og:image') &&
+      gamePageHtml.includes('/game/pretty-piggies-game-og.jpg') &&
+      gamePerms.includes('camera=()') &&
+      !gamePerms.includes('camera=(self)') &&
+      gameOgRes.status === 200 &&
+      gameOgBytes > 50_000,
+    {
+      gameStatus: gamePageRes.status,
+      gamePerms,
+      ogImageStatus: gameOgRes.status,
+      ogImageBytes: gameOgBytes,
+    }
+  );
+
+  // Check #31: Hardened Server-Side Anti-Cheat, Deterministic Replay & Single-Use Promo Redemption
+  const gameConfigMod = loadTsModule('src/lib/game/gameConfig.ts');
+  const gameScheduleMod = loadTsModule('src/lib/game/gameSchedule.ts');
+  const gameAntiCheatMod = loadTsModule('src/lib/game/gameAntiCheat.ts');
+  const gamePromoStoreMod = loadTsModule('src/lib/gamePromoStore.ts');
+
+  const auditUa = 'PrettyPiggieAuditBot/1.0';
+  const sessionRes = await fetch(`${baseUrl}/api/game/session`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': auditUa,
+    },
+  });
+  const sessionBody = await sessionRes.json();
+  const sessionNoStore = (sessionRes.headers.get('cache-control') || '').includes(
+    'no-store'
+  );
+
+  // Build realistic deterministic replay payload for the issued seed
+  const auditSchedule = gameScheduleMod.generateDeterministicRoundSchedule(
+    sessionBody.seed
+  );
+  const buildValidReplayTelemetry = (sched) => {
+    const events = [];
+    let lastT = 0;
+    for (const item of sched) {
+      if (item.kind === 'sparkle-orb') {
+        const t = Math.max(lastT + 10, item.spawnAtMs + 950);
+        if (t <= 44_500) {
+          events.push({ i: item.index, t, a: 'burst' });
+          lastT = t;
+        }
+      } else if (item.kind === 'smudge-bomb') {
+        const t = Math.max(lastT + 10, item.spawnAtMs + 750);
+        if (t <= 44_500) {
+          events.push({ i: item.index, t, a: 'zap' });
+          lastT = t;
+        }
+      } else if (events.length < 38) {
+        const t = Math.max(lastT + 120, item.spawnAtMs + 1_350);
+        if (t <= 44_600) {
+          events.push({ i: item.index, t, a: 'catch' });
+          lastT = t;
+        }
+      }
+    }
+    const pointerSamples = Array.from({ length: 16 }, (_, idx) => ({
+      t: 1_500 + idx * 2_600,
+      x: Number((0.18 + ((idx * 7) % 10) * 0.045).toFixed(3)),
+      y: Number((0.42 + ((idx * 5) % 8) * 0.05).toFixed(3)),
+    }));
+    return {
+      events,
+      pointerSamples,
+      durationMs: 45_020,
+      frameCount: 2_680,
+      pointerMoves: 420,
+      tapCount: 14,
+      totalPointerPathNorm: 14.8,
+    };
+  };
+
+  const validTelemetry = buildValidReplayTelemetry(auditSchedule);
+
+  // 31a. Speedhack rejection: claiming immediately (< 42.5s real wall clock) -> 422 SPEEDHACK_WALL_CLOCK_TOO_SHORT
+  const speedhackRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': auditUa,
+    },
+    body: JSON.stringify({
+      sessionToken: sessionBody.sessionToken,
+      telemetry: validTelemetry,
+    }),
+  });
+  const speedhackBody = await speedhackRes.json();
+
+  // 31b. Client fingerprint hijack rejection: different User-Agent -> 403 SESSION_CLIENT_MISMATCH
+  const hijackRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': 'EvilScriptHijacker/9.9',
+    },
+    body: JSON.stringify({
+      sessionToken: sessionBody.sessionToken,
+      telemetry: validTelemetry,
+    }),
+  });
+  const hijackBody = await hijackRes.json();
+
+  // 31c. Tampered session token -> 401 INVALID_SESSION_TOKEN
+  const badTokenRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': auditUa,
+    },
+    body: JSON.stringify({
+      sessionToken: `${sessionBody.sessionToken}tamper`,
+      telemetry: validTelemetry,
+    }),
+  });
+  const badTokenBody = await badTokenRes.json();
+
+  // 31d. Client score injection (unknown field `score`) -> 400 INVALID_CLAIM_SCHEMA
+  const injectScoreRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': auditUa,
+    },
+    body: JSON.stringify({
+      sessionToken: sessionBody.sessionToken,
+      score: 9999,
+      telemetry: validTelemetry,
+    }),
+  });
+  const injectScoreBody = await injectScoreRes.json();
+
+  // 31e. CSRF, wrong Content-Type, oversized payload
+  const gameCsrfRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://evil-attacker.example',
+    },
+    body: JSON.stringify({ sessionToken: 'x', telemetry: {} }),
+  });
+  const gameWrongCtRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: '{}',
+  });
+  const gameHugeRes = await fetch(`${baseUrl}/api/game/claim-promo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionToken: 'x',
+      telemetry: { pad: 'A'.repeat(9 * 1024) },
+    }),
+  });
+
+  // 31f. Unit-level deterministic replay anti-cheat invariants
+  const baseStartMs = 1_750_000_000_000;
+  const replayOk = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: validTelemetry,
+  });
+
+  const dupEvents = {
+    ...validTelemetry,
+    events: [validTelemetry.events[0], { ...validTelemetry.events[0], t: validTelemetry.events[0].t + 10 }],
+  };
+  const replayDup = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: dupEvents,
+  });
+
+  const firstCosmetic = auditSchedule.find(
+    (s) => s.kind !== 'sparkle-orb' && s.kind !== 'smudge-bomb'
+  );
+  const firstBomb = auditSchedule.find((s) => s.kind === 'smudge-bomb');
+  const forgedBurst = {
+    ...validTelemetry,
+    events: [{ i: firstCosmetic.index, t: firstCosmetic.spawnAtMs + 900, a: 'burst' }],
+  };
+  const replayForgedBurst = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: forgedBurst,
+  });
+
+  const forgedZap = {
+    ...validTelemetry,
+    events: [{ i: firstCosmetic.index, t: firstCosmetic.spawnAtMs + 900, a: 'zap' }],
+  };
+  const replayForgedZap = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: forgedZap,
+  });
+
+  const forgedCatchBomb = {
+    ...validTelemetry,
+    events: [{ i: firstBomb.index, t: firstBomb.spawnAtMs + 900, a: 'catch' }],
+  };
+  const replayForgedCatchBomb = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: forgedCatchBomb,
+  });
+
+  const teleportCatch = {
+    ...validTelemetry,
+    events: [{ i: firstCosmetic.index, t: firstCosmetic.spawnAtMs + 120, a: 'catch' }],
+  };
+  const replayTeleport = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: teleportCatch,
+  });
+
+  const botZeroInput = {
+    ...validTelemetry,
+    pointerMoves: 0,
+    tapCount: 0,
+    totalPointerPathNorm: 0,
+  };
+  const replayBotZero = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: botZeroInput,
+  });
+
+  const lowScoreTelemetry = {
+    ...validTelemetry,
+    events: validTelemetry.events.slice(0, 6),
+  };
+  const replayLowScore = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: lowScoreTelemetry,
+  });
+
+  const roboticStatic = {
+    ...validTelemetry,
+    pointerSamples: validTelemetry.pointerSamples.map((s) => ({
+      t: s.t,
+      x: 0.5,
+      y: 0.5,
+    })),
+  };
+  const replayRobotic = gameAntiCheatMod.verifyDeterministicRoundReplay({
+    seed: sessionBody.seed,
+    sessionIssuedAtMs: baseStartMs,
+    nowMs: baseStartMs + 45_800,
+    telemetry: roboticStatic,
+  });
+
+  // 31g. Forged promo code rejection on /api/game/validate-promo and /api/checkout
+  const forgedValidateRes = await fetch(`${baseUrl}/api/game/validate-promo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: 'PPGAME8-FAKE99' }),
+  });
+  const forgedCheckoutRes = await fetch(`${baseUrl}/api/checkout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      items: [{ productHandle: 'luminizing-powder', quantity: 1 }],
+      promoCode: 'PPGAME8-FAKE99',
+      shippingCountry: 'US',
+    }),
+  });
+
+  // 31h. Live HTTP single-use promo validation -> exact 5% checkout discount -> replay rejection (Local Mode)
+  let singleUseLiveCheckoutOk = isRemoteMode;
+  let gameRateLimited429 = isRemoteMode;
+  if (!isRemoteMode) {
+    const tier5 = gameConfigMod.GAME_DISCOUNT_TIERS[1]; // 5% Rose-Gold Glam
+    const minted = await gamePromoStoreMod.saveIssuedGamePromo(tier5, {
+      fulfillmentMode: 'site-verified-preview',
+    });
+
+    const valOkRes = await fetch(`${baseUrl}/api/game/validate-promo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: minted.code,
+        promoToken: minted.promoToken,
+      }),
+    });
+    const valOkBody = await valOkRes.json();
+
+    const firstUseRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ productHandle: 'luminizing-powder', quantity: 1 }],
+        promoCode: minted.code,
+        promoToken: minted.promoToken,
+        shippingCountry: 'US',
+      }),
+    });
+    const firstUseBody = await firstUseRes.json();
+
+    // Replay same single-use code on a second checkout -> MUST fail 422 PROMO_ALREADY_REDEEMED
+    const secondUseRes = await fetch(`${baseUrl}/api/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ productHandle: 'luminizing-powder', quantity: 1 }],
+        promoCode: minted.code,
+        promoToken: minted.promoToken,
+        shippingCountry: 'US',
+      }),
+    });
+    const secondUseBody = await secondUseRes.json();
+
+    // $33.50 * 5% = $1.68 discount -> $31.82 + $7.00 ship = $38.82
+    singleUseLiveCheckoutOk =
+      valOkRes.status === 200 &&
+      valOkBody.valid === true &&
+      valOkBody.discountPercent === 5 &&
+      firstUseRes.status === 200 &&
+      firstUseBody.promoApplied?.code === minted.code &&
+      firstUseBody.totals?.promoDiscount === 1.68 &&
+      firstUseBody.totals?.total === 38.82 &&
+      secondUseRes.status === 422 &&
+      secondUseBody.code === 'PROMO_ALREADY_REDEEMED';
+
+    for (let i = 0; i < 8; i += 1) {
+      const r = await fetch(`${baseUrl}/api/game/claim-promo`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-forwarded-for': '203.0.113.77',
+        },
+        body: JSON.stringify({ sessionToken: 'invalid', telemetry: {} }),
+      });
+      if (r.status === 429) {
+        gameRateLimited429 = true;
+        break;
+      }
+    }
+  }
+
+  recordCheck(
+    checks,
+    'GAME_HARDENED_ANTI_CHEAT_AND_SINGLE_USE_PROMO_GATES',
+    sessionRes.status === 200 &&
+      sessionNoStore &&
+      String(sessionBody.sessionToken || '').startsWith('pps1.') &&
+      typeof sessionBody.seed === 'number' &&
+      speedhackRes.status === 422 &&
+      speedhackBody.code === 'SPEEDHACK_WALL_CLOCK_TOO_SHORT' &&
+      hijackRes.status === 403 &&
+      hijackBody.code === 'SESSION_CLIENT_MISMATCH' &&
+      badTokenRes.status === 401 &&
+      badTokenBody.code === 'INVALID_SESSION_TOKEN' &&
+      injectScoreRes.status === 400 &&
+      injectScoreBody.code === 'INVALID_CLAIM_SCHEMA' &&
+      gameCsrfRes.status === 403 &&
+      gameWrongCtRes.status === 415 &&
+      gameHugeRes.status === 413 &&
+      replayOk.valid === true &&
+      replayOk.authoritativeScore >= 1500 &&
+      replayLowScore.valid === false &&
+      replayLowScore.code === 'SCORE_BELOW_THRESHOLD' &&
+      replayDup.valid === false &&
+      replayDup.code === 'DUPLICATE_EVENT_INDEX' &&
+      replayForgedBurst.valid === false &&
+      replayForgedBurst.code === 'INVALID_ACTION_FOR_ITEM' &&
+      replayForgedZap.valid === false &&
+      replayForgedZap.code === 'INVALID_ACTION_FOR_ITEM' &&
+      replayForgedCatchBomb.valid === false &&
+      replayForgedCatchBomb.code === 'INVALID_ACTION_FOR_ITEM' &&
+      replayTeleport.valid === false &&
+      replayTeleport.code === 'IMPOSSIBLE_EVENT_TIMING' &&
+      replayBotZero.valid === false &&
+      replayBotZero.code === 'INSUFFICIENT_HUMAN_INPUT' &&
+      replayRobotic.valid === false &&
+      replayRobotic.code === 'ROBOTIC_INPUT_PATTERN' &&
+      forgedValidateRes.status === 422 &&
+      forgedCheckoutRes.status === 422 &&
+      singleUseLiveCheckoutOk &&
+      gameRateLimited429,
+    {
+      sessionStatus: sessionRes.status,
+      speedhackCode: speedhackBody.code,
+      hijackCode: hijackBody.code,
+      badTokenCode: badTokenBody.code,
+      injectScoreCode: injectScoreBody.code,
+      replayAuthoritativeScore: replayOk.valid ? replayOk.authoritativeScore : null,
+      replayDupCode: replayDup.valid ? null : replayDup.code,
+      replayForgedBurstCode: replayForgedBurst.valid ? null : replayForgedBurst.code,
+      replayTeleportCode: replayTeleport.valid ? null : replayTeleport.code,
+      replayBotZeroCode: replayBotZero.valid ? null : replayBotZero.code,
+      replayRoboticCode: replayRobotic.valid ? null : replayRobotic.code,
+      forgedValidateStatus: forgedValidateRes.status,
+      forgedCheckoutStatus: forgedCheckoutRes.status,
+      singleUseLiveCheckoutOk,
+      gameRateLimited429,
+    }
+  );
 }
 
 async function main() {
@@ -1627,13 +2058,22 @@ async function main() {
 
   try {
     if (!isRemoteMode) {
+      if (!process.env.GAME_PROMO_SIGNING_SECRET) {
+        process.env.GAME_PROMO_SIGNING_SECRET = crypto
+          .randomBytes(24)
+          .toString('hex');
+      }
       const port = 3099;
       targetUrl = `http://127.0.0.1:${port}`;
       const nextBin = path.join(rootDir, 'node_modules/next/dist/bin/next');
       serverProcess = spawn(
         process.execPath,
         [nextBin, 'start', '-p', String(port), '-H', '127.0.0.1'],
-        { cwd: rootDir, stdio: ['ignore', 'pipe', 'pipe'] }
+        {
+          cwd: rootDir,
+          env: { ...process.env },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
       );
       await waitForServer(`${targetUrl}/api/blanka/products`);
     }

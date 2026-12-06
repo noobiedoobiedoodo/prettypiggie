@@ -28,7 +28,9 @@ export interface UnifiedPreorderMakeoverSectionProps {
   onMatchLookToVault: (
     tierId: PreorderBundleTierId,
     presetId: VibePresetId,
-    lookName: string
+    lookName: string,
+    customShadeMap?: Record<string, string>,
+    openBagImmediately?: boolean
   ) => void;
   onGlamBurst: (clientX: number, clientY: number, hex?: string) => void;
 }
@@ -96,13 +98,13 @@ export function UnifiedPreorderMakeoverSection({
               <span>Pretty Piggie Makeover Studio • #MyPrettyPiggie</span>
             </span>
             <h2 className="mt-2 font-serif text-2xl font-bold leading-tight text-piggie-950 sm:text-3xl">
-              What&apos;s Your Pretty Piggie? Create &amp; Share Yours Free
+              Put Yourself on a Free Pretty Piggie Magazine Cover
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-piggie-800 sm:text-sm">
-              Upload or snap a selfie to transform instantly on-device into your
-              personalized Pretty Piggie character, create a shareable{' '}
+              Snap a quick selfie or type your name to create your personalized{' '}
               <strong className="text-piggie-950">PrettyPiggie.com</strong>{' '}
-              poster, and match directly into your Batch #1 Preorder Vault.
+              cover in seconds—and automatically match your exact Batch #1
+              Bronzer, Luminizer, Eyeshadow &amp; Brow shades.
             </p>
           </div>
 

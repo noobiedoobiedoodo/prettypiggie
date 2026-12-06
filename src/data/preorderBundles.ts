@@ -76,7 +76,7 @@ const PREORDER_BUNDLE_DEFINITIONS: PreorderBundleTierDefinition[] = [
     badge: 'STARTER EDIT • SAVE 10%',
     isHeroTier: false,
     artworkImage: '/preorder/bundle-starter-trio-art.jpg',
-    artworkAlt: 'Illustrated Rose-Gold Glow Trio with Luminizing Powder, Bronzer, and Classic Blender',
+    artworkAlt: 'Photorealistic Rose-Gold Glow Trio featuring matte-black Pretty Piggie Luminizing Powder compact, Bronzer compact, pigment swatches, and Classic Blender sponge on blush marble',
     discountCode: 'PIGGIE10',
     discountPercent: 10,
     productHandles: ['luminizing-powder', 'bronzer', 'classic-blender'],
@@ -98,7 +98,7 @@ const PREORDER_BUNDLE_DEFINITIONS: PreorderBundleTierDefinition[] = [
     badge: 'MOST POPULAR • SAVE 15%',
     isHeroTier: true,
     artworkImage: '/preorder/bundle-signature-vault-art.jpg',
-    artworkAlt: 'Illustrated Signature Full-Glam Vault overflowing with 5 curated Pretty Piggie cosmetics',
+    artworkAlt: 'Photorealistic Signature Full-Glam Vault featuring 5 full-size Pretty Piggie icons: Luminizing Powder, Bronzer, Single Pan Eyeshadow, dual-ended Automatic Eyebrow Pencil, and Classic Blender on blush marble',
     discountCode: 'PIGGIE15',
     discountPercent: 15,
     productHandles: [
@@ -126,7 +126,7 @@ const PREORDER_BUNDLE_DEFINITIONS: PreorderBundleTierDefinition[] = [
     badge: 'VIP COLLECTOR • SAVE 20%',
     isHeroTier: false,
     artworkImage: '/preorder/bundle-vip-atelier-art.jpg',
-    artworkAlt: "Illustrated VIP Collector's Atelier Box featuring 8 luxury Pretty Piggie cosmetics, rose-gold oil, glitter dust, and cheek fan brush",
+    artworkAlt: "Photorealistic VIP Collector's Atelier Box featuring all 8 full-size Pretty Piggie icons: Luminizing Powder, Bronzer, Single Pan Eyeshadow, Automatic Eyebrow Pencil, Classic Blender, 24K Glitter Dust, Anti-aging Rose Gold Oil, and Cheek Fan Brush",
     discountCode: 'PIGGIE20',
     discountPercent: 20,
     productHandles: [
@@ -232,12 +232,20 @@ export const VIBE_SHADE_PRESETS: VibeShadePreset[] = [
 ];
 
 export const PREORDER_ADDON_HANDLES: string[] = [
-  'eyebrow-gel',
   'setting-spray',
   'foundation-primer',
-  'stipple-blend-foundation-brush',
+  'eyebrow-gel',
   'niacinamide-vitamin-boost-serum',
+  'stipple-blend-foundation-brush',
 ];
+
+export const PREORDER_ADDON_BENEFITS: Record<string, string> = {
+  'setting-spray': 'Locks glow 12+ hrs',
+  'foundation-primer': 'Silky grip & pore blur',
+  'eyebrow-gel': 'Feathered all-day hold',
+  'niacinamide-vitamin-boost-serum': 'Plumps & brightens prep',
+  'stipple-blend-foundation-brush': 'Airbrushed streak-free blend',
+};
 
 export const PREORDER_ADDON_PRODUCTS: BoutiqueProduct[] = PREORDER_ADDON_HANDLES
   .map((h) => PRODUCT_BY_HANDLE.get(h))
@@ -255,7 +263,7 @@ export const SENSORY_HOTSPOTS: SensoryHotspot[] = [
     label: 'Luminizing Powder',
     textureNote: 'Micro-milled champagne luminosity that catches studio light softly',
     xPercent: 24,
-    yPercent: 67,
+    yPercent: 55,
     surface: 'flatlay',
   },
   {
@@ -263,8 +271,8 @@ export const SENSORY_HOTSPOTS: SensoryHotspot[] = [
     productHandle: 'bronzer',
     label: 'Sculpting Bronzer',
     textureNote: 'Silky buildable matte-velvet warmth across 4 curated skin undertones',
-    xPercent: 46,
-    yPercent: 48,
+    xPercent: 55,
+    yPercent: 28,
     surface: 'flatlay',
   },
   {
@@ -272,8 +280,8 @@ export const SENSORY_HOTSPOTS: SensoryHotspot[] = [
     productHandle: 'automatic-eyebrow-pencil',
     label: 'Automatic Eyebrow Pencil',
     textureNote: 'Ultra-fine precision tip + spoolie in 5 natural brow tones',
-    xPercent: 52,
-    yPercent: 69,
+    xPercent: 58,
+    yPercent: 51,
     surface: 'flatlay',
   },
   {
@@ -281,8 +289,8 @@ export const SENSORY_HOTSPOTS: SensoryHotspot[] = [
     productHandle: 'single-pan-eyeshadow',
     label: 'Single Pan Eyeshadow',
     textureNote: 'Satin-shimmer high-payoff pigment pan in 7 editorial shades',
-    xPercent: 58,
-    yPercent: 83,
+    xPercent: 52,
+    yPercent: 80,
     surface: 'flatlay',
   },
   {
@@ -290,8 +298,8 @@ export const SENSORY_HOTSPOTS: SensoryHotspot[] = [
     productHandle: 'classic-blender',
     label: 'Classic Blender',
     textureNote: 'Plush bouncy teardrop sponge for seamless airbrushed blending',
-    xPercent: 80,
-    yPercent: 82,
+    xPercent: 84,
+    yPercent: 63,
     surface: 'flatlay',
   },
   {
@@ -449,4 +457,131 @@ export function buildDefaultShadeSelections(
   }
 
   return selections;
+}
+
+export interface AvatarMatchedVaultShade {
+  productHandle: string;
+  productTitle: string;
+  shadeId: string;
+  shadeName: string;
+  shadeHex: string;
+}
+
+export interface AvatarVaultMatchResult {
+  shadeMap: Record<string, string>;
+  matchedShades: AvatarMatchedVaultShade[];
+  recommendedTierId: PreorderBundleTierId;
+  fallbackPresetId: VibePresetId;
+}
+
+/**
+ * Deterministic on-device Selfie/Avatar -> VERIFIED_IN_STOCK Shopify Vault Shade Matcher.
+ * Maps detected/selected skinToneId, hairColorId, and collectionId directly to real
+ * purchasable shades across Luminizing Powder, Bronzer, Single Pan Eyeshadow,
+ * Automatic Eyebrow Pencil, and Glitter Dust.
+ */
+export function matchAvatarAppearanceToVaultShades(input: {
+  skinToneId: string;
+  hairColorId: string;
+  collectionId: string;
+}): AvatarVaultMatchResult {
+  const { skinToneId, hairColorId, collectionId } = input;
+
+  // 1. Complexion -> Luminizing Powder + Bronzer
+  let luminizerShadeId = 'luminizing-powder-2'; // Dewy
+  let bronzerShadeId = 'bronzer-1'; // Caramel
+  if (skinToneId === 'golden-honey' || skinToneId === 'caramel-bronze') {
+    luminizerShadeId = 'luminizing-powder-1'; // Glowy
+    bronzerShadeId = 'bronzer-3'; // Pecan
+  } else if (skinToneId === 'warm-chestnut') {
+    luminizerShadeId = 'luminizing-powder-1'; // Glowy
+    bronzerShadeId = 'bronzer-4'; // Tawny
+  } else if (skinToneId === 'rich-espresso' || skinToneId === 'deep-ebony') {
+    luminizerShadeId = 'luminizing-powder-1'; // Glowy
+    bronzerShadeId = 'bronzer-2'; // Mocha
+  }
+
+  // 2. Hair Color -> Automatic Eyebrow Pencil
+  let browShadeId = 'automatic-eyebrow-pencil-3'; // Brown
+  if (hairColorId === 'champagne-blonde' || hairColorId === 'rose-quartz') {
+    browShadeId = 'automatic-eyebrow-pencil-5'; // Taupe
+  } else if (hairColorId === 'honey-caramel' || hairColorId === 'copper-auburn') {
+    browShadeId = 'automatic-eyebrow-pencil-2'; // Ash Brown
+  } else if (hairColorId === 'espresso-silk') {
+    browShadeId = 'automatic-eyebrow-pencil-1'; // Charcoal
+  } else if (hairColorId === 'midnight-obsidian') {
+    browShadeId = 'automatic-eyebrow-pencil-4'; // Black
+  }
+
+  // 3. Beauty Collection -> Eyeshadow + Glitter Dust + Tier Recommendation
+  let eyeshadowShadeId = 'single-pan-eyeshadow-3'; // Blossom
+  let glitterShadeId = 'glitter-dust-4'; // 24K
+  let recommendedTierId: PreorderBundleTierId = 'signature-glam-vault';
+  let fallbackPresetId: VibePresetId = 'soft-rose-glow';
+
+  if (collectionId === 'sweet-piggie') {
+    eyeshadowShadeId = 'single-pan-eyeshadow-3'; // Blossom
+    glitterShadeId = 'glitter-dust-1'; // Silver
+    recommendedTierId = 'glow-trio';
+    fallbackPresetId = 'soft-rose-glow';
+  } else if (collectionId === 'royal-piggie') {
+    eyeshadowShadeId = 'single-pan-eyeshadow-5'; // Golden Egg
+    glitterShadeId = 'glitter-dust-4'; // 24K
+    recommendedTierId = 'signature-glam-vault';
+    fallbackPresetId = 'warm-honey-bronze';
+  } else if (collectionId === 'glitter-piggie') {
+    eyeshadowShadeId = 'single-pan-eyeshadow-3'; // Blossom
+    glitterShadeId = 'glitter-dust-3'; // Amethyst
+    recommendedTierId = 'signature-glam-vault';
+    fallbackPresetId = 'editorial-24k-glam';
+  } else if (collectionId === 'fashion-piggie') {
+    eyeshadowShadeId = 'single-pan-eyeshadow-1'; // Coconut
+    glitterShadeId = 'glitter-dust-2'; // Aquamarine
+    recommendedTierId = 'signature-glam-vault';
+    fallbackPresetId = 'editorial-24k-glam';
+  } else {
+    // glam-piggie
+    eyeshadowShadeId = 'single-pan-eyeshadow-4'; // Dawn
+    glitterShadeId = 'glitter-dust-4'; // 24K
+    recommendedTierId = 'signature-glam-vault';
+    fallbackPresetId = 'warm-honey-bronze';
+  }
+
+  const shadeMap: Record<string, string> = {
+    ...buildDefaultShadeSelections(fallbackPresetId),
+    'luminizing-powder': luminizerShadeId,
+    bronzer: bronzerShadeId,
+    'single-pan-eyeshadow': eyeshadowShadeId,
+    'automatic-eyebrow-pencil': browShadeId,
+    'glitter-dust': glitterShadeId,
+  };
+
+  const featuredHandles = [
+    'luminizing-powder',
+    'bronzer',
+    'single-pan-eyeshadow',
+    'automatic-eyebrow-pencil',
+  ];
+  const matchedShades: AvatarMatchedVaultShade[] = [];
+  for (const handle of featuredHandles) {
+    const product = PRODUCT_BY_HANDLE.get(handle);
+    if (!product) continue;
+    const shade =
+      product.shades.find((s) => s.id === shadeMap[handle]) ?? product.shades[0];
+    if (!shade) continue;
+    matchedShades.push({
+      productHandle: product.handle,
+      productTitle: product.title,
+      shadeId: shade.id,
+      shadeName: shade.name,
+      shadeHex: shade.hex,
+    });
+  }
+
+  return {
+    shadeMap,
+    matchedShades,
+    recommendedTierId,
+    fallbackPresetId,
+  };
 }

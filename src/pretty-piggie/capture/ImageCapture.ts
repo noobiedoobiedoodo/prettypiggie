@@ -625,60 +625,76 @@ export async function exportBrandedPiggiePng(params: {
     }
 
     // 5. Left & Right Personalized Editorial Coverlines (Zodiac + Beauty Era)
-    // Positioned cleanly on outer flanks with translucent contrast pillows!
+    // Positioned cleanly higher on outer flanks (never colliding with lower-right hand props!)
     const drawSideCoverline = (
       align: 'left' | 'right',
       eyebrow: string,
       body: string,
       topY: number
     ) => {
-      const boxW = Math.round(width * (isStory ? 0.34 : 0.3));
+      const boxW = Math.round(width * (isStory ? 0.28 : 0.255));
       const boxX = align === 'left' ? sideMargin : width - sideMargin - boxW;
-      const boxPadX = Math.round(width * 0.018);
-      const boxPadY = Math.round(height * 0.01);
+      const boxPadX = Math.round(width * 0.015);
+      const boxPadY = Math.round(height * 0.008);
 
       ctx.save();
-      ctx.fillStyle = isY2K
-        ? 'rgba(38, 11, 21, 0.78)'
-        : isDarkBackdrop
-        ? 'rgba(26, 6, 16, 0.66)'
-        : 'rgba(255, 250, 252, 0.82)';
-      const boxH = Math.round(height * (isStory ? 0.062 : 0.078));
-      roundedRect(ctx, boxX, topY, boxW, boxH, Math.round(boxH * 0.2));
-      ctx.fill();
-      ctx.strokeStyle = isY2K
-        ? 'rgba(255, 168, 216, 0.88)'
-        : isDarkBackdrop
-        ? 'rgba(245, 206, 190, 0.48)'
-        : 'rgba(166, 51, 90, 0.24)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      if (isY2K) {
+        ctx.fillStyle = 'rgba(38, 11, 21, 0.78)';
+        const boxH = Math.round(height * (isStory ? 0.058 : 0.072));
+        roundedRect(ctx, boxX, topY, boxW, boxH, Math.round(boxH * 0.2));
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 168, 216, 0.88)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else {
+        // Authentic borderless Vogue editorial coverline with crisp shadow legibility
+        ctx.shadowColor = isDarkBackdrop
+          ? 'rgba(12, 2, 8, 0.85)'
+          : 'rgba(255, 250, 252, 0.92)';
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetY = 2;
+      }
 
       const textX = align === 'left' ? boxX + boxPadX : boxX + boxW - boxPadX;
       ctx.textAlign = align;
       ctx.textBaseline = 'top';
       ctx.fillStyle =
-        isY2K || isDarkBackdrop ? '#F7C9B8' : '#A6335A';
+        isY2K || isDarkBackdrop ? '#F7C9B8' : '#8F234B';
       ctx.font = `900 ${Math.round(width * 0.0165)}px "Avenir Next", "Segoe UI", sans-serif`;
       ctx.fillText(eyebrow, textX, topY + boxPadY, boxW - boxPadX * 2);
 
       ctx.fillStyle = isY2K || isDarkBackdrop ? '#FFFFFF' : '#260B15';
       ctx.font = isY2K
-        ? `800 italic ${Math.round(width * 0.021)}px "Trebuchet MS", sans-serif`
-        : `700 ${Math.round(width * 0.021)}px Georgia, serif`;
+        ? `800 italic ${Math.round(width * 0.0195)}px "Trebuchet MS", sans-serif`
+        : `700 ${Math.round(width * 0.0205)}px Georgia, serif`;
       ctx.fillText(
         body,
         textX,
-        topY + boxPadY + Math.round(width * 0.025),
+        topY + boxPadY + Math.round(width * 0.024),
         boxW - boxPadX * 2
       );
       ctx.restore();
     };
 
-    const sideLineY = Math.round(
-      height * (isStory ? 0.56 : isFourFive ? 0.555 : 0.525)
+    const hasHandProp = style.handPropId !== 'none';
+    const leftLineY = Math.round(
+      height * (isStory ? 0.49 : isFourFive ? 0.48 : 0.46)
     );
-    drawSideCoverline('left', copy.leftFeatureLabel, copy.leftFeatureText, sideLineY);
+    const rightLineY = Math.round(
+      height *
+        (hasHandProp
+          ? isStory
+            ? 0.415
+            : isFourFive
+            ? 0.41
+            : 0.39
+          : isStory
+          ? 0.49
+          : isFourFive
+          ? 0.48
+          : 0.46)
+    );
+    drawSideCoverline('left', copy.leftFeatureLabel, copy.leftFeatureText, leftLineY);
 
     if (isY2K) {
       // Iconic Tilted Starburst Sticker top-right flanking crown!
@@ -690,9 +706,9 @@ export async function exportBrandedPiggiePng(params: {
         '100%',
         'ICONIC!'
       );
-      drawSideCoverline('right', copy.rightFeatureLabel, copy.rightFeatureText, sideLineY);
+      drawSideCoverline('right', copy.rightFeatureLabel, copy.rightFeatureText, rightLineY);
     } else {
-      drawSideCoverline('right', copy.rightFeatureLabel, copy.rightFeatureText, sideLineY);
+      drawSideCoverline('right', copy.rightFeatureLabel, copy.rightFeatureText, rightLineY);
     }
 
     // 6. Silky Bottom Editorial Scrim so Starring Name, Headline, Barcode & CTA pop!

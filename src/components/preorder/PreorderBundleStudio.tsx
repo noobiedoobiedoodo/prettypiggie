@@ -15,6 +15,7 @@ import {
   Truck,
 } from 'lucide-react';
 import {
+  PREORDER_ADDON_BENEFITS,
   PREORDER_ADDON_PRODUCTS,
   PREORDER_BUNDLES,
   PreorderBundleTierId,
@@ -34,8 +35,9 @@ interface PreorderBundleStudioProps {
   onApplyVibePreset: (presetId: VibePresetId) => void;
   onSelectProductShade: (productHandle: string, shade: ProductShade) => void;
   onToggleAddon: (productHandle: string) => void;
-  onPreorderNow: () => void;
+  onPreorderNow: (overrideTierId?: PreorderBundleTierId) => void;
   onOpenVipModal: () => void;
+  onJumpToMakeoverStudio?: () => void;
   onGlamBurst: (clientX: number, clientY: number, hex?: string) => void;
 }
 
@@ -51,6 +53,7 @@ export function PreorderBundleStudio({
   onToggleAddon,
   onPreorderNow,
   onOpenVipModal,
+  onJumpToMakeoverStudio,
   onGlamBurst,
 }: PreorderBundleStudioProps) {
   const [expandedInciHandle, setExpandedInciHandle] = useState<string | null>(
@@ -129,7 +132,7 @@ export function PreorderBundleStudio({
                   isSelected ? 'text-rosegold-champagne' : 'text-piggie-600'
                 }`}
               >
-                ${tier.preorderPrice.toFixed(0)}
+                ${tier.preorderPrice.toFixed(2)}
                 {tier.isHeroTier ? ' ★' : ''}
               </span>
             </button>
@@ -203,7 +206,7 @@ export function PreorderBundleStudio({
                   {tier.tagline}
                 </p>
 
-                {/* Transparent Value Pricing Block */}
+                {/* Transparent Value Pricing Block + Per-Piece Value Anchor */}
                 <div className="mt-4 rounded-2xl border border-piggie-100 bg-piggie-50/75 p-3.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div className="flex items-baseline gap-2">
@@ -218,10 +221,45 @@ export function PreorderBundleStudio({
                       Save ${tier.totalSavingsWithShipping.toFixed(2)}
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] font-semibold text-piggie-700">
-                    Code <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-piggie-950">{tier.discountCode}</code>{' '}
+
+                  {/* Per-Piece Value Anchor Pill */}
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                        tier.isHeroTier
+                          ? 'bg-piggie-950 text-rosegold-champagne'
+                          : 'bg-white text-piggie-900 ring-1 ring-piggie-200'
+                      }`}
+                    >
+                      $
+                      {(
+                        tier.preorderPrice / Math.max(1, tier.products.length)
+                      ).toFixed(2)}{' '}
+                      / full-size piece
+                      {tier.isHeroTier ? ' • Lowest Per Item' : ''}
+                    </span>
+                  </div>
+
+                  <p className="mt-1.5 text-[11px] font-semibold text-piggie-700">
+                    Code{' '}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-piggie-950">
+                      {tier.discountCode}
+                    </code>{' '}
                     auto-applied ({tier.discountPercent}% off + $7 shipping)
                   </p>
+
+                  {tier.id === 'signature-glam-vault' && (
+                    <p className="mt-1.5 rounded-lg bg-white/90 px-2.5 py-1 text-[10.5px] font-bold text-piggie-900 ring-1 ring-piggie-200/80">
+                      +$34.34 vs. Trio unlocks $45.50 in eye/brow icons &amp;
+                      boosts your entire discount to 15% off.
+                    </p>
+                  )}
+                  {tier.id === 'vip-atelier-box' && (
+                    <p className="mt-1.5 rounded-lg bg-white/90 px-2.5 py-1 text-[10.5px] font-bold text-piggie-900 ring-1 ring-piggie-200/80">
+                      Adds $99.80 in Rose Gold Oil, 24K Glitter &amp; Fan Brush
+                      for +$73.23 net (max 20% off).
+                    </p>
+                  )}
                 </div>
 
                 {/* Perks List */}
@@ -234,38 +272,45 @@ export function PreorderBundleStudio({
                   ))}
                 </ul>
 
-                {/* Select / Customize CTA */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectTier(tier.id);
-                    onGlamBurst(
-                      e.clientX,
-                      e.clientY,
-                      tier.isHeroTier ? '#DF648F' : '#E5A999'
-                    );
-                    const el = document.getElementById('shade-customizer');
-                    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  className={`btn-luxury-sheen mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-xs font-bold transition active:scale-[0.98] sm:text-sm ${
-                    isSelected
-                      ? 'bg-gradient-to-r from-piggie-950 via-piggie-800 to-piggie-700 text-white shadow-md'
-                      : 'border-2 border-piggie-300 bg-white text-piggie-950 hover:border-piggie-600 hover:bg-piggie-50'
-                  }`}
-                >
-                  {isSelected ? (
-                    <>
-                      <Check className="h-4 w-4 text-rosegold-champagne" />
-                      <span>Selected • Customize Shades ↓</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Select {tier.shortName}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </>
-                  )}
-                </button>
+                {/* Express 1-Tap Preorder CTA + Optional Shade Customize Link */}
+                <div className="mt-5 space-y-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectTier(tier.id);
+                      onGlamBurst(
+                        e.clientX,
+                        e.clientY,
+                        tier.isHeroTier ? '#DF648F' : '#E5A999'
+                      );
+                      onPreorderNow(tier.id);
+                    }}
+                    className={`btn-luxury-sheen flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-xs font-extrabold transition active:scale-[0.98] sm:text-sm ${
+                      tier.isHeroTier || isSelected
+                        ? 'bg-gradient-to-r from-piggie-950 via-piggie-800 to-piggie-700 text-white shadow-md'
+                        : 'border-2 border-piggie-950 bg-white text-piggie-950 hover:bg-piggie-950 hover:text-white'
+                    }`}
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0 text-rosegold-champagne" />
+                    <span>
+                      Preorder {tier.shortName} — ${tier.preorderPrice.toFixed(2)}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectTier(tier.id);
+                      const el = document.getElementById('shade-customizer');
+                      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="flex min-h-[36px] w-full items-center justify-center gap-1 rounded-full text-[11px] font-bold text-piggie-700 transition hover:bg-piggie-50 hover:text-piggie-950"
+                  >
+                    <span>or Customize Your Shades First ↓</span>
+                  </button>
+                </div>
               </div>
             </article>
           );
@@ -292,6 +337,18 @@ export function PreorderBundleStudio({
             <p className="mt-1 text-xs text-piggie-700 sm:text-sm">
               We pre-selected our signature shades so you can preorder in 1 tap,
               or customize every pigment below.
+              {onJumpToMakeoverStudio && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={onJumpToMakeoverStudio}
+                    className="font-extrabold text-piggie-950 underline decoration-piggie-400 underline-offset-2 hover:text-piggie-700"
+                  >
+                    Unsure of your shade? Auto-match with a selfie + free cover →
+                  </button>
+                </>
+              )}
             </p>
           </div>
 
@@ -530,12 +587,21 @@ export function PreorderBundleStudio({
                         <p className="truncate text-xs font-bold">
                           {addon.title}
                         </p>
+                        {PREORDER_ADDON_BENEFITS[addon.handle] && (
+                          <p
+                            className={`truncate text-[10px] ${
+                              isAdded ? 'text-piggie-200' : 'text-piggie-600'
+                            }`}
+                          >
+                            {PREORDER_ADDON_BENEFITS[addon.handle]}
+                          </p>
+                        )}
                         <p
                           className={`text-[11px] font-semibold tabular-nums ${
-                            isAdded ? 'text-rosegold-champagne' : 'text-piggie-600'
+                            isAdded ? 'text-rosegold-champagne' : 'text-piggie-700'
                           }`}
                         >
-                          +${addon.price.toFixed(2)}
+                          +${addon.price.toFixed(2)} • Ships Free
                         </p>
                       </div>
                       <span
@@ -669,7 +735,7 @@ export function PreorderBundleStudio({
                 className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border border-white/25 bg-white/10 px-4 py-2.5 text-xs font-bold text-piggie-100 transition hover:bg-white/20 active:scale-[0.98]"
               >
                 <BookmarkCheck className="h-4 w-4 shrink-0 text-rosegold-champagne" />
-                <span>Not ready to pay today? Reserve my shades free →</span>
+                <span>Save my custom shades &amp; {activeTier.discountPercent}% code free →</span>
               </button>
 
               {/* Honest Compliance Footer inside Summary */}

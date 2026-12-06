@@ -3,15 +3,26 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Gamepad2,
   Lock,
   Plus,
   Sparkles,
+  Tag,
   Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { getBagCrossSells } from '@/data/boutiqueData';
-import { evaluateBundleQualification } from '@/data/preorderBundles';
+import {
+  PREORDER_ADDON_BENEFITS,
+  PREORDER_ADDON_PRODUCTS,
+  PreorderBundleTierId,
+  evaluateBundleQualification,
+} from '@/data/preorderBundles';
+import {
+  SavedGamePromo,
+  validatePromoCodeWithServer,
+} from '@/lib/gamePromoClient';
 import { isProductPurchasable } from '@/lib/purchaseGuard';
 import {
   BoutiqueProduct,
@@ -32,11 +43,15 @@ interface ShoppingBagDrawerProps {
   items: CartItem[];
   allProducts: BoutiqueProduct[];
   activeBundleTierId?: string | null;
+  activeGamePromo?: SavedGamePromo | null;
   mode?: 'preorder' | 'boutique';
   onClose: () => void;
   onUpdateQuantity: (key: string, quantity: number) => void;
   onRemoveItem: (key: string) => void;
   onQuickAddToBag: (product: BoutiqueProduct, shade: ProductShade) => void;
+  onUpgradeBundleTier?: (targetTierId: PreorderBundleTierId) => void;
+  onApplyGamePromo?: (promo: SavedGamePromo) => void;
+  onRemoveGamePromo?: () => void;
   onSelectProduct: (product: BoutiqueProduct) => void;
   onClearCart: () => void;
   onOpenLegal: (tab: LegalPolicyTab) => void;
@@ -54,11 +69,15 @@ export function ShoppingBagDrawer({
   items,
   allProducts,
   activeBundleTierId = null,
+  activeGamePromo = null,
   mode = 'boutique',
   onClose,
   onUpdateQuantity,
   onRemoveItem,
   onQuickAddToBag,
+  onUpgradeBundleTier,
+  onApplyGamePromo,
+  onRemoveGamePromo,
   onSelectProduct,
   onClearCart,
   onOpenLegal,
@@ -67,8 +86,10 @@ export function ShoppingBagDrawer({
   const [completedSession, setCompletedSession] =
     useState<CheckoutSessionResult | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [guestEmail, setGuestEmail] = useState('');
-  const [caslMarketingOptIn, setCaslMarketingOptIn] = useState(false);
+  const [promoInput, setPromoInput] = useState('');
+  const [promoInputOpen, setPromoInputOpen] = useState(false);
+  const [promoStatusError, setPromoStatusError] = useState<string | null>(null);
+  const [isValidatingPromo, setIsValidatingPromo] = useState(false);
   const swipeStartYRef = useRef<number | null>(null);
 
   const subtotal = Number(
@@ -83,8 +104,13 @@ export function ShoppingBagDrawer({
     [items, activeBundleTierId]
   );
   const bundleDiscount = qualifiedBundle ? qualifiedBundle.discountAmount : 0;
+  const gamePromoActiveForOrder = Boolean(activeGamePromo && !qualifiedBundle);
+  const gamePromoDiscount =
+    gamePromoActiveForOrder && activeGamePromo
+      ? Number((subtotal * (activeGamePromo.discountPercent / 100)).toFixed(2))
+      : 0;
   const discountedSubtotal = Number(
-    Math.max(0, subtotal - bundleDiscount).toFixed(2)
+    Math.max(0, subtotal - bundleDiscount - gamePromoDiscount).toFixed(2)
   );
   const totalQuantity = items.reduce((acc, item) => acc + item.quantity, 0);
   const amountToFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
@@ -96,13 +122,17 @@ export function ShoppingBagDrawer({
     subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : 7;
   const total = Number((discountedSubtotal + shippingCost).toFixed(2));
 
-  const crossSellProducts = useMemo(
-    () =>
-      items.length > 0
-        ? getBagCrossSells(allProducts, items, amountToFreeShipping, 3)
-        : [],
-    [allProducts, amountToFreeShipping, items]
-  );
+  const crossSellProducts = useMemo(() => {
+    if (items.length === 0) return [];
+    if (mode === 'preorder') {
+      const inBag = new Set(items.map((i) => i.productHandle));
+      const boosters = PREORDER_ADDON_PRODUCTS.filter(
+        (p) => !inBag.has(p.handle) && p.shades[0] && isProductPurchasable(p, p.shades[0])
+      );
+      if (boosters.length >= 2) return boosters.slice(0, 4);
+    }
+    return getBagCrossSells(allProducts, items, amountToFreeShipping, 3);
+  }, [allProducts, amountToFreeShipping, items, mode]);
 
   const emptyBagIcons = useMemo(() => {
     const byHandle = new Map(allProducts.map((p) => [p.handle, p]));
@@ -141,6 +171,23 @@ export function ShoppingBagDrawer({
     }
   };
 
+  const handleApplyPromoCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = promoInput.trim().toUpperCase();
+    if (!cleaned) return;
+    setPromoStatusError(null);
+    setIsValidatingPromo(true);
+    const result = await validatePromoCodeWithServer(cleaned);
+    setIsValidatingPromo(false);
+    if (!result.valid) {
+      setPromoStatusError(result.error);
+      return;
+    }
+    onApplyGamePromo?.(result.promo);
+    setPromoInput('');
+    setPromoInputOpen(false);
+  };
+
   const handleCheckout = async () => {
     if (items.length === 0) return;
     setCheckoutError(null);
@@ -149,11 +196,21 @@ export function ShoppingBagDrawer({
     try {
       const session = await initiateShopifyCheckout(
         items,
-        guestEmail,
-        caslMarketingOptIn,
-        qualifiedBundle?.tier.id ?? null
+        '',
+        false,
+        qualifiedBundle?.tier.id ?? null,
+        activeGamePromo
+          ? {
+              code: activeGamePromo.code,
+              promoToken: activeGamePromo.promoToken,
+            }
+          : null
       );
       setIsCheckingOut(false);
+
+      if (session.promoApplied) {
+        onRemoveGamePromo?.();
+      }
 
       if (session.mode === 'shopify-live' && !session.isSimulatedPreview) {
         let isSafeHttpsRedirect = false;
@@ -249,42 +306,103 @@ export function ShoppingBagDrawer({
           </div>
         </div>
 
-        {/* Compact Free Shipping Bar */}
-        <div className="border-b border-piggie-100 bg-piggie-50/80 px-4 py-2 md:px-5 md:py-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-piggie-800">
-            <span className="flex items-center gap-1.5">
-              <Truck className="h-3.5 w-3.5 shrink-0 text-piggie-600" />
-              {amountToFreeShipping === 0 && subtotal > 0 ? (
-                <strong className="text-emerald-700">
-                  You unlocked Free Express Boutique Shipping!
-                </strong>
-              ) : (
-                <span>
-                  Add{' '}
-                  <strong className="tabular-nums">
-                    ${amountToFreeShipping.toFixed(2)}
-                  </strong>{' '}
-                  more for <strong>Free Express Shipping</strong>
+        {/* Dynamic Shipping & Vault Tier-Upgrade Progress Bar */}
+        <div className="border-b border-piggie-100 bg-piggie-50/80 px-4 py-2.5 md:px-5">
+          {qualifiedBundle &&
+          qualifiedBundle.tier.id === 'glow-trio' &&
+          onUpgradeBundleTier ? (
+            <div className="rounded-xl border border-rosegold/70 bg-gradient-to-r from-piggie-950 via-[#4D142A] to-piggie-900 p-2.5 text-white shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-rosegold-champagne">
+                    Unlock 15% Off Your Entire Bag (PIGGIE15)
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-piggie-100">
+                    Add Eyeshadow + Brow Pencil for{' '}
+                    <strong className="text-white">+$34.34 net</strong>{' '}
+                    ($45.50 retail value!)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpgradeBundleTier('signature-glam-vault')}
+                  className="shrink-0 rounded-full bg-gradient-to-r from-piggie-400 to-rosegold-champagne px-3 py-2 text-[11px] font-extrabold text-piggie-950 shadow transition hover:brightness-105 active:scale-95"
+                >
+                  Upgrade 15%
+                </button>
+              </div>
+            </div>
+          ) : qualifiedBundle &&
+            qualifiedBundle.tier.id === 'signature-glam-vault' &&
+            onUpgradeBundleTier ? (
+            <div className="rounded-xl border border-rosegold/70 bg-gradient-to-r from-piggie-950 via-[#4D142A] to-piggie-900 p-2.5 text-white shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-rosegold-champagne">
+                    Unlock Maximum 20% Off (PIGGIE20)
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-piggie-100">
+                    Add Rose Gold Oil, 24K Glitter &amp; Fan Brush ($99.80 value
+                    for +$73.23)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpgradeBundleTier('vip-atelier-box')}
+                  className="shrink-0 rounded-full bg-gradient-to-r from-piggie-400 to-rosegold-champagne px-3 py-2 text-[11px] font-extrabold text-piggie-950 shadow transition hover:brightness-105 active:scale-95"
+                >
+                  Upgrade 20%
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-xs font-medium text-piggie-800">
+                <span className="flex items-center gap-1.5">
+                  <Truck className="h-3.5 w-3.5 shrink-0 text-piggie-600" />
+                  {qualifiedBundle?.tier.id === 'vip-atelier-box' ? (
+                    <strong className="text-emerald-700">
+                      Max 20% VIP Savings + Free U.S. Express Shipping Unlocked!
+                    </strong>
+                  ) : amountToFreeShipping === 0 && subtotal > 0 ? (
+                    <strong className="text-emerald-700">
+                      Complimentary U.S. Express Shipping Unlocked!
+                    </strong>
+                  ) : (
+                    <span>
+                      Add{' '}
+                      <strong className="tabular-nums">
+                        ${amountToFreeShipping.toFixed(2)}
+                      </strong>{' '}
+                      more for <strong>Free U.S. Express Shipping</strong>
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
-            <span className="text-[11px] font-bold tabular-nums text-piggie-700">
-              {Math.round(shippingProgress)}%
-            </span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-piggie-200/70">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                amountToFreeShipping === 0 && subtotal > 0
-                  ? 'bg-emerald-500'
-                  : 'bg-gradient-to-r from-piggie-500 to-rosegold-medium'
-              }`}
-              style={{ width: `${shippingProgress}%` }}
-            />
-          </div>
-          <p className="mt-1 text-[10px] font-semibold text-piggie-700">
-            U.S. Domestic Shipping Scope Only (50 States &amp; D.C.) • Canadian
-            &amp; International Shipping Disabled
+                <span className="text-[11px] font-bold tabular-nums text-piggie-700">
+                  {Math.round(shippingProgress)}%
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-piggie-200/70">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    amountToFreeShipping === 0 && subtotal > 0
+                      ? 'bg-emerald-500'
+                      : 'bg-gradient-to-r from-piggie-500 to-rosegold-medium'
+                  }`}
+                  style={{ width: `${shippingProgress}%` }}
+                />
+              </div>
+            </>
+          )}
+          <p className="mt-1.5 text-[10px] font-semibold text-piggie-700">
+            Complimentary U.S. Express Shipping on $65+ (50 States &amp; D.C.) •{' '}
+            <button
+              type="button"
+              onClick={() => onOpenLegal('shipping')}
+              className="underline hover:text-piggie-950"
+            >
+              Shipping &amp; 30-Day Guarantee
+            </button>
           </p>
         </div>
 
@@ -381,6 +499,17 @@ export function ShoppingBagDrawer({
                   </span>
                   <span className="tabular-nums">
                     −${completedSession.bundleApplied.discountAmount.toFixed(2)}
+                  </span>
+                </div>
+              )}
+              {completedSession.promoApplied && (
+                <div className="mt-2.5 flex items-center justify-between border-t border-piggie-100 pt-2 text-emerald-700 font-semibold">
+                  <span>
+                    Pretty Piggies Game ({completedSession.promoApplied.code} •{' '}
+                    {completedSession.promoApplied.discountPercent}% Off)
+                  </span>
+                  <span className="tabular-nums">
+                    −${completedSession.promoApplied.discountAmount.toFixed(2)}
                   </span>
                 </div>
               )}
@@ -655,16 +784,25 @@ export function ShoppingBagDrawer({
                           <p className="mt-1.5 line-clamp-1 text-[11px] font-bold text-piggie-950">
                             {rec.title}
                           </p>
+                          {PREORDER_ADDON_BENEFITS[rec.handle] && (
+                            <p className="line-clamp-1 text-[10px] text-piggie-600">
+                              {PREORDER_ADDON_BENEFITS[rec.handle]}
+                            </p>
+                          )}
                           <p className="mt-0.5 text-xs font-extrabold tabular-nums text-piggie-900">
                             ${rec.price.toFixed(2)}
                           </p>
                         </button>
 
-                        {unlocksFreeShipping && (
+                        {unlocksFreeShipping ? (
                           <span className="mt-1 inline-block w-fit rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 ring-1 ring-emerald-200">
                             Unlocks Free Shipping
                           </span>
-                        )}
+                        ) : mode === 'preorder' ? (
+                          <span className="mt-1 inline-block w-fit rounded-full bg-piggie-50 px-1.5 py-0.5 text-[9px] font-bold text-piggie-700">
+                            Ships Free w/ Vault
+                          </span>
+                        ) : null}
 
                         <button
                           type="button"
@@ -681,55 +819,111 @@ export function ShoppingBagDrawer({
                 </div>
               </div>
             )}
-
-            {/* Optional Guest Order Notification Email (With CCPA/GDPR Disclosure & Label Linkage) */}
-            <div className="mt-2 rounded-2xl border border-piggie-100 bg-white p-3.5">
-              <label
-                htmlFor="guest-checkout-email"
-                className="block text-[11px] font-semibold text-piggie-800"
-              >
-                Optional Guest Tracking Email (No Account Required)
-              </label>
-              <input
-                id="guest-checkout-email"
-                type="email"
-                value={guestEmail}
-                onChange={(e) => setGuestEmail(e.target.value)}
-                placeholder="you@example.com (for tracking updates)"
-                className="mt-1.5 w-full rounded-xl border border-piggie-200 bg-piggie-50/40 px-3 py-2 text-base text-piggie-950 placeholder:text-piggie-600/60 focus:border-piggie-600 focus:outline-none sm:text-xs"
-              />
-              <p className="mt-1.5 text-[10px] leading-snug text-piggie-600">
-                Transactional only: used solely for order receipt and carrier
-                tracking under our{' '}
-                <button
-                  type="button"
-                  onClick={() => onOpenLegal('privacy')}
-                  className="font-bold text-piggie-800 underline hover:text-piggie-950"
-                >
-                  Privacy Policy (CCPA / PIPEDA / GDPR)
-                </button>
-                .
-              </p>
-              <label className="mt-2 flex cursor-pointer items-start gap-2 border-t border-piggie-100 pt-2 text-[10px] leading-snug text-piggie-700">
-                <input
-                  type="checkbox"
-                  checked={caslMarketingOptIn}
-                  onChange={(e) => setCaslMarketingOptIn(e.target.checked)}
-                  className="mt-0.5 h-3.5 w-3.5 rounded border-piggie-300 text-piggie-800 focus:ring-piggie-600"
-                />
-                <span>
-                  Optional (CASL / CAN-SPAM Express Consent): Send me occasional
-                  Pretty Piggie Makeup collection updates. You may unsubscribe at
-                  any time.
-                </span>
-              </label>
-            </div>
           </div>
         )}
 
         {/* Sticky Conversion Checkout Footer (Compact Mobile Footprint -> +95px Reclaimed Scroll Space on iPhone SE!) */}
         {!completedSession && items.length > 0 && (
           <div className="border-t border-piggie-100 bg-white px-4 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom))] md:px-5 md:pt-3.5">
+            {/* Pretty Piggies Game Unique Promo Code Bar */}
+            {onApplyGamePromo && (
+              <div className="mb-2">
+                {activeGamePromo ? (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[11px]">
+                    <div className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1 font-extrabold text-emerald-800">
+                        <Tag className="h-3 w-3 shrink-0" />
+                        <code className="font-mono text-[10.5px]">
+                          {activeGamePromo.code}
+                        </code>
+                        <span>({activeGamePromo.discountPercent}% Off)</span>
+                      </span>
+                      {qualifiedBundle ? (
+                        <p className="mt-0.5 text-[10px] leading-snug text-emerald-800/90">
+                          Your {qualifiedBundle.discountPercent}% Vault bundle already saves you more — your game code stays saved for individual items!
+                        </p>
+                      ) : (
+                        <p className="mt-0.5 text-[10px] text-emerald-700">
+                          Single-use Pretty Piggies Game reward applied (−${gamePromoDiscount.toFixed(2)})
+                        </p>
+                      )}
+                    </div>
+                    {onRemoveGamePromo && (
+                      <button
+                        type="button"
+                        onClick={onRemoveGamePromo}
+                        aria-label="Remove game promo code"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ) : promoInputOpen ? (
+                  <form
+                    onSubmit={handleApplyPromoCode}
+                    className="space-y-1.5"
+                  >
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => {
+                          setPromoInput(e.target.value.toUpperCase());
+                          if (promoStatusError) setPromoStatusError(null);
+                        }}
+                        placeholder="PPGAME5-XXXXXX"
+                        aria-label="Pretty Piggies game promo code"
+                        maxLength={20}
+                        className="min-h-[36px] flex-1 rounded-full border border-piggie-200 bg-piggie-50/60 px-3 font-mono text-xs font-bold uppercase text-piggie-950 placeholder:text-piggie-400 focus:border-piggie-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isValidatingPromo || !promoInput.trim()}
+                        className="min-h-[36px] rounded-full bg-piggie-950 px-3.5 text-[11px] font-bold text-white transition hover:bg-piggie-800 disabled:opacity-50"
+                      >
+                        {isValidatingPromo ? '...' : 'Apply'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromoInputOpen(false);
+                          setPromoStatusError(null);
+                        }}
+                        aria-label="Cancel promo entry"
+                        className="flex h-9 w-9 items-center justify-center rounded-full border border-piggie-200 text-piggie-700 hover:bg-piggie-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {promoStatusError && (
+                      <p className="text-[10.5px] font-semibold text-rose-700">
+                        {promoStatusError}
+                      </p>
+                    )}
+                  </form>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setPromoInputOpen(true)}
+                      className="inline-flex items-center gap-1 font-bold text-piggie-700 hover:text-piggie-950 hover:underline"
+                    >
+                      <Tag className="h-3 w-3 text-piggie-500" />
+                      <span>Have a Pretty Piggies game code?</span>
+                    </button>
+                    <a
+                      href="/game"
+                      className="inline-flex items-center gap-1 rounded-full bg-piggie-50 px-2.5 py-0.5 text-[10px] font-extrabold text-piggie-700 ring-1 ring-piggie-200 hover:bg-piggie-100"
+                    >
+                      <Gamepad2 className="h-3 w-3 text-piggie-600" />
+                      <span>Play to Win % Off</span>
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Compact Mobile Totals Summary / Expanded Desktop Totals */}
             <div className="flex items-baseline justify-between gap-2 text-xs md:hidden">
               <span className="truncate text-[11px] text-piggie-700 tabular-nums">
@@ -737,6 +931,13 @@ export function ShoppingBagDrawer({
                   <>
                     <strong className="text-emerald-700">
                       {qualifiedBundle.discountCode} (−${bundleDiscount.toFixed(2)})
+                    </strong>{' '}
+                    • Ship{' '}
+                  </>
+                ) : gamePromoActiveForOrder && activeGamePromo ? (
+                  <>
+                    <strong className="text-emerald-700">
+                      {activeGamePromo.code} (−${gamePromoDiscount.toFixed(2)})
                     </strong>{' '}
                     • Ship{' '}
                   </>
@@ -770,6 +971,20 @@ export function ShoppingBagDrawer({
                   </span>
                   <span className="tabular-nums">
                     −${bundleDiscount.toFixed(2)}
+                  </span>
+                </div>
+              )}
+              {gamePromoActiveForOrder && activeGamePromo && (
+                <div className="flex justify-between font-semibold text-emerald-700">
+                  <span>
+                    Pretty Piggies Game ({activeGamePromo.discountPercent}% Off •{' '}
+                    <code className="font-mono text-[10px]">
+                      {activeGamePromo.code}
+                    </code>
+                    )
+                  </span>
+                  <span className="tabular-nums">
+                    −${gamePromoDiscount.toFixed(2)}
                   </span>
                 </div>
               )}

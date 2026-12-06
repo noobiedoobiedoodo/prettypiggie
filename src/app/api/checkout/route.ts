@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { CATALOG_RECONCILIATION } from '@/data/boutiqueData';
 import { evaluateBundleQualification } from '@/data/preorderBundles';
+import {
+  markGamePromoRedeemed,
+  validateGamePromoCode,
+} from '@/lib/gamePromoStore';
 import { validateCartForCheckout } from '@/lib/purchaseGuard';
 import { checkApiRateLimit } from '@/lib/rateLimit';
 import {
@@ -311,14 +315,64 @@ export async function POST(request: Request) {
     ? evaluateBundleQualification(verifiedItems, requestedBundleTierId)
     : null;
 
+  // Authoritative server-side Pretty Piggies Game single-use promo code verification
+  const requestedPromoCode =
+    typeof body.promoCode === 'string' && body.promoCode.trim()
+      ? body.promoCode.trim()
+      : undefined;
+  const requestedPromoToken =
+    typeof body.promoToken === 'string' && body.promoToken.trim()
+      ? body.promoToken.trim()
+      : undefined;
+
+  let verifiedGamePromo: {
+    code: string;
+    tierId: string;
+    tierLabel: string;
+    discountPercent: 3 | 5 | 8;
+    fulfillmentMode: 'shopify-admin-live' | 'site-verified-preview';
+  } | null = null;
+  let promoDeferredForBundle = false;
+
+  if (requestedPromoCode) {
+    const promoCheck = await validateGamePromoCode(
+      requestedPromoCode,
+      requestedPromoToken
+    );
+    if (!promoCheck.valid) {
+      return jsonNoStore(
+        {
+          error: promoCheck.error,
+          code: promoCheck.code,
+        },
+        { status: 422 }
+      );
+    }
+    if (qualifiedBundle) {
+      // Keep higher Founders Bundle Vault discount (10%–20%); leave single-use game code unspent
+      promoDeferredForBundle = true;
+    } else {
+      verifiedGamePromo = {
+        code: promoCheck.record.code,
+        tierId: promoCheck.record.tierId,
+        tierLabel: promoCheck.record.tierLabel,
+        discountPercent: promoCheck.record.discountPercent,
+        fulfillmentMode: promoCheck.record.fulfillmentMode,
+      };
+    }
+  }
+
   const subtotal = Number(
     verifiedItems
       .reduce((sum, item) => sum + item.price * item.quantity, 0)
       .toFixed(2)
   );
   const bundleDiscount = qualifiedBundle ? qualifiedBundle.discountAmount : 0;
+  const promoDiscount = verifiedGamePromo
+    ? Number((subtotal * (verifiedGamePromo.discountPercent / 100)).toFixed(2))
+    : 0;
   const discountedSubtotal = Number(
-    Math.max(0, subtotal - bundleDiscount).toFixed(2)
+    Math.max(0, subtotal - bundleDiscount - promoDiscount).toFixed(2)
   );
   const shippingCost =
     subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0
@@ -333,6 +387,16 @@ export async function POST(request: Request) {
         discountCode: qualifiedBundle.discountCode,
         discountPercent: qualifiedBundle.discountPercent,
         discountAmount: qualifiedBundle.discountAmount,
+      }
+    : null;
+  const promoApplied = verifiedGamePromo
+    ? {
+        code: verifiedGamePromo.code,
+        tierId: verifiedGamePromo.tierId,
+        tierLabel: verifiedGamePromo.tierLabel,
+        discountPercent: verifiedGamePromo.discountPercent,
+        discountAmount: promoDiscount,
+        fulfillmentMode: verifiedGamePromo.fulfillmentMode,
       }
     : null;
 
@@ -410,6 +474,22 @@ export async function POST(request: Request) {
         );
       }
 
+      if (promoApplied) {
+        cartAttributes.push(
+          { key: 'PrettyPiggies_Game_Promo', value: promoApplied.code },
+          {
+            key: 'PrettyPiggies_Game_Discount_Pct',
+            value: String(promoApplied.discountPercent),
+          }
+        );
+      }
+
+      const activeDiscountCodes = bundleApplied
+        ? [bundleApplied.discountCode]
+        : promoApplied
+        ? [promoApplied.code]
+        : [];
+
       const cartInput: Record<string, unknown> = {
         lines,
         buyerIdentity: {
@@ -417,8 +497,8 @@ export async function POST(request: Request) {
           ...(cleanEmail ? { email: cleanEmail } : {}),
         },
         attributes: cartAttributes,
-        ...(bundleApplied
-          ? { discountCodes: [bundleApplied.discountCode] }
+        ...(activeDiscountCodes.length > 0
+          ? { discountCodes: activeDiscountCodes }
           : {}),
       };
 
@@ -461,6 +541,20 @@ export async function POST(request: Request) {
             );
           }
 
+          if (promoApplied) {
+            const burned = await markGamePromoRedeemed(promoApplied.code);
+            if (!burned) {
+              return jsonNoStore(
+                {
+                  error:
+                    'This single-use Pretty Piggies game promo code was just redeemed in another checkout.',
+                  code: 'PROMO_ALREADY_REDEEMED',
+                },
+                { status: 422 }
+              );
+            }
+          }
+
           return jsonNoStore({
             mode: 'shopify-live',
             isSimulatedPreview: false,
@@ -470,10 +564,13 @@ export async function POST(request: Request) {
             guestEmail: cleanEmail,
             marketingConsentRecorded: marketingOptIn,
             bundleApplied,
+            promoApplied,
+            promoDeferredForBundle,
             verifiedItems,
             totals: {
               subtotal,
               bundleDiscount,
+              promoDiscount,
               shippingCost,
               total,
               currency: 'USD',
@@ -513,6 +610,20 @@ export async function POST(request: Request) {
   }
 
   // 5. Sandbox Preview Mode (Explicitly marked simulated — NEVER represented as a live order or payment capture)
+  if (promoApplied) {
+    const burned = await markGamePromoRedeemed(promoApplied.code);
+    if (!burned) {
+      return jsonNoStore(
+        {
+          error:
+            'This single-use Pretty Piggies game promo code has already been redeemed.',
+          code: 'PROMO_ALREADY_REDEEMED',
+        },
+        { status: 422 }
+      );
+    }
+  }
+
   return jsonNoStore({
     mode: 'shopify-preview',
     isSimulatedPreview: true,
@@ -523,10 +634,13 @@ export async function POST(request: Request) {
     marketingConsentRecorded: marketingOptIn,
     marketingConsentTimestampUtc: marketingOptIn ? consentTimestampUtc : null,
     bundleApplied,
+    promoApplied,
+    promoDeferredForBundle,
     verifiedItems,
     totals: {
       subtotal,
       bundleDiscount,
+      promoDiscount,
       shippingCost,
       total,
       currency: 'USD',

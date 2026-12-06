@@ -2976,13 +2976,13 @@ export function renderPrettyPiggie2DFallback(
       );
       if (moneyPieceHex) {
         strandGrad.addColorStop(0, hair.hex);
-        strandGrad.addColorStop(0.26, moneyPieceHex);
-        strandGrad.addColorStop(0.85, mixHex(moneyPieceHex, '#FFFFFF', 0.22));
-        strandGrad.addColorStop(1, rgba(moneyPieceHex, 0.85));
+        strandGrad.addColorStop(0.24, moneyPieceHex);
+        strandGrad.addColorStop(0.76, mixHex(moneyPieceHex, '#FFFFFF', 0.2));
+        strandGrad.addColorStop(1, mixHex(moneyPieceHex, hair.hex, 0.25));
       } else {
         strandGrad.addColorStop(0, hair.highlightHex);
-        strandGrad.addColorStop(0.5, hair.hex);
-        strandGrad.addColorStop(1, mixHex(hair.hex, '#1A0710', 0.35));
+        strandGrad.addColorStop(0.45, hair.hex);
+        strandGrad.addColorStop(1, mixHex(hair.hex, '#1A0710', 0.3));
       }
 
       ctx.fillStyle = strandGrad;
@@ -2991,14 +2991,14 @@ export function renderPrettyPiggie2DFallback(
       ctx.bezierCurveTo(
         cx + side * fw * (isButterfly ? 1.2 : 1.12),
         cy - fh * 0.16,
-        cx + side * fw * (isButterfly ? 1.28 : 1.14),
-        cy + fh * (isButterfly ? 0.26 : 0.42),
-        cx + side * fw * (isButterfly ? 1.04 : 0.86),
-        cy + fh * (isButterfly ? 0.74 : 0.96)
+        cx + side * fw * (isButterfly ? 1.26 : 1.12),
+        cy + fh * (isButterfly ? 0.28 : 0.44),
+        cx + side * fw * (isButterfly ? 0.96 : 0.82),
+        cy + fh * (isButterfly ? 0.84 : 1.06)
       );
       ctx.bezierCurveTo(
         cx + side * fw * 0.96,
-        cy + fh * (isButterfly ? 0.32 : 0.44),
+        cy + fh * (isButterfly ? 0.36 : 0.46),
         cx + side * fw * 0.95,
         cy - fh * 0.04,
         cx + side * fw * 0.76,
@@ -3006,6 +3006,20 @@ export function renderPrettyPiggie2DFallback(
       );
       ctx.closePath();
       ctx.fill();
+
+      // Glossy silk strand highlight ribbon along each tendril
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = Math.max(2, r * 0.022);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx + side * fw * 0.9, cy - fh * 0.42);
+      ctx.quadraticCurveTo(
+        cx + side * fw * (isButterfly ? 1.12 : 1.04),
+        cy + fh * 0.08,
+        cx + side * fw * (isButterfly ? 0.98 : 0.88),
+        cy + fh * 0.58
+      );
+      ctx.stroke();
     }
   }
 

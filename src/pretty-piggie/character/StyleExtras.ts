@@ -562,21 +562,68 @@ export function computePiggiePersona(
   }
 
   const flairCount = extras.faceFlair.length;
-  const glam = Math.min(99, 93 + (flairCount % 7));
+  // Deterministic 1-of-15 collectible rarity & stat spread from full trait signature
+  const traitSig = [
+    params.collectionId,
+    params.skinToneId,
+    params.hairColorId,
+    params.hairstyleId,
+    params.accessoryId,
+    extras.expressionId,
+    extras.outfitId,
+    extras.backdropId,
+    extras.extendedHairstyleId,
+    extras.handPropId,
+    extras.extraBlingId,
+    extras.browShapeId,
+    extras.nosePiercingId,
+    extras.eyeGlamId,
+    extras.lipFinishId,
+    extras.blushStyleId,
+    String(flairCount),
+  ].join(':');
+  let hash = 2166136261;
+  for (let i = 0; i < traitSig.length; i += 1) {
+    hash ^= traitSig.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+
+  const glam = Math.min(99, 91 + (hash % 9));
   const radiance = Math.min(
     99,
-    94 + (extras.lipFinishId === 'glitter-glaze' || extras.lipFinishId === 'mirror-gloss' ? 5 : 3)
+    92 +
+      ((hash >>> 4) % 6) +
+      (extras.lipFinishId === 'glitter-glaze' ||
+      extras.lipFinishId === 'mirror-gloss' ||
+      extras.lipFinishId === 'shimmer-24k'
+        ? 2
+        : 0)
   );
   const mainCharacter = Math.min(
     100,
-    96 + (extras.handPropId !== 'none' ? 2 : 0) + (extras.extraBlingId !== 'none' ? 2 : 0)
+    94 +
+      ((hash >>> 8) % 5) +
+      (extras.handPropId !== 'none' ? 1 : 0) +
+      (extras.extraBlingId !== 'none' ? 1 : 0)
   );
-  const overall = Math.min(99, Math.round((glam + radiance + mainCharacter) / 3));
+  const decimalTenth = (hash >>> 12) % 10;
+  const overallBase = Math.min(
+    99,
+    Math.max(95, Math.round((glam + radiance + mainCharacter) / 3))
+  );
+  const rarityTiers = [
+    'RARE COVER STAR',
+    'ULTRA GLAM EDIT',
+    'LIMITED ATELIER',
+    '24K COLLECTOR',
+    'VIP RUNWAY ICON',
+  ];
+  const rarityBadge = rarityTiers[(hash >>> 16) % rarityTiers.length];
 
   return {
     title,
     auraLabel,
-    glamScore: `${overall}% Iconic`,
+    glamScore: `${overallBase}.${decimalTenth}% Iconic · ${rarityBadge}`,
     vibeTags: [
       exprLabel,
       outfitLabel,

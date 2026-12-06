@@ -8,8 +8,12 @@ import {
   BookmarkCheck,
   ChevronDown,
   ChevronUp,
+  Gamepad2,
+  Pause,
+  Play,
   ShieldCheck,
   Sparkles,
+  Tag,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +41,15 @@ import {
   PENDING_SHOPIFY_CART_STORAGE_KEY,
   checkPendingCheckoutCompleted,
 } from '@/lib/shopify';
+import {
+  SavedGamePromo,
+  captureFacebookAttributionFromUrl,
+  clearSavedGamePromo,
+  loadActiveGamePromo,
+  parseGamePromoFromUrlSearch,
+  saveGamePromoLocally,
+  validatePromoCodeWithServer,
+} from '@/lib/gamePromoClient';
 import {
   BoutiqueProduct,
   CartItem,
@@ -132,6 +145,10 @@ export function PreorderLandingPage() {
     useState<CharacterParameters | null>(null);
   const [incomingSharedAvatarExtras, setIncomingSharedAvatarExtras] =
     useState<PiggieStyleExtras | null>(null);
+  const [activeGamePromo, setActiveGamePromo] =
+    useState<SavedGamePromo | null>(null);
+  const [gamePromoBannerDismissed, setGamePromoBannerDismissed] =
+    useState<boolean>(false);
 
   const activeTier =
     PREORDER_BUNDLES.find((b) => b.id === selectedTierId) ??
@@ -169,6 +186,27 @@ export function PreorderLandingPage() {
       const rawVault = sp.get('vault');
       const rawVibe = sp.get('vibe');
 
+      captureFacebookAttributionFromUrl(window.location.search);
+
+      // Hydrate incoming Pretty Piggies Game promo code (?promo=PPGAME5-XXXXXX&pt=...) or saved local promo
+      const urlPromo = parseGamePromoFromUrlSearch(window.location.search);
+      if (urlPromo) {
+        void validatePromoCodeWithServer(
+          urlPromo.code,
+          urlPromo.promoToken
+        ).then((res) => {
+          if (cancelled || !res.valid) return;
+          saveGamePromoLocally(res.promo);
+          setActiveGamePromo(res.promo);
+          setGamePromoBannerDismissed(false);
+        });
+      } else {
+        const stored = loadActiveGamePromo();
+        if (stored) {
+          setActiveGamePromo(stored);
+        }
+      }
+
       const profile = detectDeviceCapability();
       const validRef =
         rawRef && /^ref_[a-z0-9]{4,12}$/.test(rawRef) ? rawRef : undefined;
@@ -189,6 +227,11 @@ export function PreorderLandingPage() {
               ...(validRef ? { refCode: validRef } : {}),
             }
           );
+          setTimeout(() => {
+            document
+              .getElementById('makeover-studio')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 220);
         }
       } else if (rawToken) {
         const decoded = decodePiggieShareToken(rawToken);
@@ -213,6 +256,11 @@ export function PreorderLandingPage() {
               ...(validRef ? { refCode: validRef } : {}),
             }
           );
+          setTimeout(() => {
+            document
+              .getElementById('makeover-studio')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 220);
         }
       }
 
@@ -299,6 +347,8 @@ export function PreorderLandingPage() {
         if (completed && active) {
           setCartItems([]);
           setActiveBagBundleTierId(null);
+          setActiveGamePromo(null);
+          clearSavedGamePromo();
           window.localStorage.setItem(CART_STORAGE_KEY, '[]');
           window.sessionStorage.removeItem(PENDING_SHOPIFY_CART_STORAGE_KEY);
         }
@@ -364,8 +414,10 @@ export function PreorderLandingPage() {
       lastScrollTopRef.current = top;
 
       canvasRef.current?.pushScrollImpulse(delta);
+      const distanceFromBottom =
+        scroller.scrollHeight - (top + scroller.clientHeight);
       setShowStickyMobileBar(top > 420);
-      setShowVipRecoveryPill(top > 980);
+      setShowVipRecoveryPill(top > 1850 && distanceFromBottom > 260);
     };
 
     scroller.addEventListener('scroll', handleScroll, { passive: true });
@@ -487,64 +539,128 @@ export function PreorderLandingPage() {
     []
   );
 
-  // Load the entire customized Preorder Bundle + selected Add-Ons cleanly into the Bag Drawer
-  const handlePreorderBundleNow = useCallback(() => {
-    const nextCart: CartItem[] = [];
-
-    for (const product of activeTier.products) {
-      const chosenShadeId = shadeSelections[product.handle];
-      const shade =
-        product.shades.find((s) => s.id === chosenShadeId) ?? product.shades[0];
-      if (!shade || !isProductPurchasable(product, shade)) continue;
-      nextCart.push({
-        key: `${product.id}::${shade.id}`,
-        productId: product.id,
-        productHandle: product.handle,
-        sku: shade.sku || product.sku,
-        title: product.title,
-        category: product.category,
-        modelType: product.modelType,
-        shadeId: shade.id,
-        shadeName: shade.name,
-        shadeHex: shade.hex,
-        finish: shade.finish,
-        price: product.price,
-        primaryImage: product.primaryImage,
-        quantity: 1,
-        shopifyVariantId: shade.shopifyVariantId,
-      });
-    }
-
-    for (const addonHandle of selectedAddonHandles) {
-      const addon = PREORDER_ADDON_PRODUCTS.find(
-        (p) => p.handle === addonHandle
+  // Load customized Preorder Bundle + Add-Ons cleanly into the Bag Drawer (preserving existing unrelated bag items!)
+  const handlePreorderBundleNow = useCallback(
+    (
+      overrideTierId?: PreorderBundleTierId,
+      overrideShadeSelections?: Record<string, string>
+    ) => {
+      const targetTier =
+        (overrideTierId
+          ? PREORDER_BUNDLES.find((b) => b.id === overrideTierId)
+          : null) ?? activeTier;
+      const effectiveShades = overrideShadeSelections ?? shadeSelections;
+      const allBundleHandles = new Set(
+        PREORDER_BUNDLES.flatMap((b) => b.productHandles)
       );
-      const shade = addon?.shades[0];
-      if (!addon || !shade || !isProductPurchasable(addon, shade)) continue;
-      if (nextCart.some((c) => c.productHandle === addon.handle)) continue;
-      nextCart.push({
-        key: `${addon.id}::${shade.id}`,
-        productId: addon.id,
-        productHandle: addon.handle,
-        sku: shade.sku || addon.sku,
-        title: addon.title,
-        category: addon.category,
-        modelType: addon.modelType,
-        shadeId: shade.id,
-        shadeName: shade.name,
-        shadeHex: shade.hex,
-        finish: shade.finish,
-        price: addon.price,
-        primaryImage: addon.primaryImage,
-        quantity: 1,
-        shopifyVariantId: shade.shopifyVariantId,
-      });
-    }
 
-    setCartItems(nextCart);
-    setActiveBagBundleTierId(activeTier.id);
-    setIsBagOpen(true);
-  }, [activeTier, shadeSelections, selectedAddonHandles]);
+      const bundleItems: CartItem[] = [];
+      for (const product of targetTier.products) {
+        const chosenShadeId = effectiveShades[product.handle];
+        const shade =
+          product.shades.find((s) => s.id === chosenShadeId) ??
+          product.shades[0];
+        if (!shade || !isProductPurchasable(product, shade)) continue;
+        bundleItems.push({
+          key: `${product.id}::${shade.id}`,
+          productId: product.id,
+          productHandle: product.handle,
+          sku: shade.sku || product.sku,
+          title: product.title,
+          category: product.category,
+          modelType: product.modelType,
+          shadeId: shade.id,
+          shadeName: shade.name,
+          shadeHex: shade.hex,
+          finish: shade.finish,
+          price: product.price,
+          primaryImage: product.primaryImage,
+          quantity: 1,
+          shopifyVariantId: shade.shopifyVariantId,
+        });
+      }
+
+      for (const addonHandle of selectedAddonHandles) {
+        const addon = PREORDER_ADDON_PRODUCTS.find(
+          (p) => p.handle === addonHandle
+        );
+        const shade = addon?.shades[0];
+        if (!addon || !shade || !isProductPurchasable(addon, shade)) continue;
+        if (bundleItems.some((c) => c.productHandle === addon.handle)) continue;
+        bundleItems.push({
+          key: `${addon.id}::${shade.id}`,
+          productId: addon.id,
+          productHandle: addon.handle,
+          sku: shade.sku || addon.sku,
+          title: addon.title,
+          category: addon.category,
+          modelType: addon.modelType,
+          shadeId: shade.id,
+          shadeName: shade.name,
+          shadeHex: shade.hex,
+          finish: shade.finish,
+          price: addon.price,
+          primaryImage: addon.primaryImage,
+          quantity: 1,
+          shopifyVariantId: shade.shopifyVariantId,
+        });
+      }
+
+      // Preserve any previously added solo boosters not overwritten by the bundle
+      setCartItems((prev) => {
+        const preservedExtras = prev.filter(
+          (item) =>
+            !allBundleHandles.has(item.productHandle) &&
+            !bundleItems.some((n) => n.productHandle === item.productHandle)
+        );
+        return [...bundleItems, ...preservedExtras];
+      });
+      setSelectedTierId(targetTier.id);
+      setActiveBagBundleTierId(targetTier.id);
+      setIsBagOpen(true);
+    },
+    [activeTier, shadeSelections, selectedAddonHandles]
+  );
+
+  // 1-Click Bag Drawer Tier Upgrade (Glow Trio 10% -> Signature 15% -> VIP 20%)
+  const handleUpgradeBagBundleTier = useCallback(
+    (targetTierId: PreorderBundleTierId) => {
+      const targetTier = PREORDER_BUNDLES.find((b) => b.id === targetTierId);
+      if (!targetTier) return;
+      setCartItems((prev) => {
+        const next = [...prev];
+        for (const product of targetTier.products) {
+          if (next.some((c) => c.productHandle === product.handle)) continue;
+          const chosenShadeId = shadeSelections[product.handle];
+          const shade =
+            product.shades.find((s) => s.id === chosenShadeId) ??
+            product.shades[0];
+          if (!shade || !isProductPurchasable(product, shade)) continue;
+          next.push({
+            key: `${product.id}::${shade.id}`,
+            productId: product.id,
+            productHandle: product.handle,
+            sku: shade.sku || product.sku,
+            title: product.title,
+            category: product.category,
+            modelType: product.modelType,
+            shadeId: shade.id,
+            shadeName: shade.name,
+            shadeHex: shade.hex,
+            finish: shade.finish,
+            price: product.price,
+            primaryImage: product.primaryImage,
+            quantity: 1,
+            shopifyVariantId: shade.shopifyVariantId,
+          });
+        }
+        return next;
+      });
+      setSelectedTierId(targetTier.id);
+      setActiveBagBundleTierId(targetTier.id);
+    },
+    [shadeSelections]
+  );
 
   const handleUpdateQuantity = useCallback((key: string, quantity: number) => {
     if (quantity <= 0) {
@@ -591,26 +707,52 @@ export function PreorderLandingPage() {
     (
       tierId: PreorderBundleTierId,
       presetId: VibePresetId,
-      collectionName: string
+      collectionName: string,
+      customShadeMap?: Record<string, string>,
+      openBagImmediately = false
     ) => {
+      const mergedShades = customShadeMap
+        ? { ...buildDefaultShadeSelections(presetId), ...customShadeMap }
+        : buildDefaultShadeSelections(presetId);
       setSelectedTierId(tierId);
-      handleApplyVibePreset(presetId);
-      const msg = `${collectionName} matched to your Preorder Vault shades!`;
+      setActivePresetId(customShadeMap ? null : presetId);
+      setShadeSelections((prev) => ({
+        ...prev,
+        ...mergedShades,
+      }));
+      const msg = openBagImmediately
+        ? `${collectionName} shades added to your Preorder Bag!`
+        : `${collectionName} matched to your Preorder Vault shades!`;
       setMatchToast(msg);
       setTimeout(() => {
         setMatchToast((curr) => (curr === msg ? null : curr));
       }, 3600);
-      setTimeout(() => {
-        const el = document.getElementById('shade-customizer');
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 80);
+      if (openBagImmediately) {
+        handlePreorderBundleNow(tierId, mergedShades);
+      } else {
+        setTimeout(() => {
+          const el = document.getElementById('shade-customizer');
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      }
     },
-    [handleApplyVibePreset]
+    [handlePreorderBundleNow]
   );
 
   const handleOpenLegal = useCallback((tab: LegalPolicyTab) => {
     setActiveLegalTab(tab);
     setIsLegalOpen(true);
+  }, []);
+
+  const handleApplyGamePromo = useCallback((promo: SavedGamePromo) => {
+    saveGamePromoLocally(promo);
+    setActiveGamePromo(promo);
+    setGamePromoBannerDismissed(false);
+  }, []);
+
+  const handleRemoveGamePromo = useCallback(() => {
+    clearSavedGamePromo();
+    setActiveGamePromo(null);
   }, []);
 
   const totalBagCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -634,6 +776,48 @@ export function PreorderLandingPage() {
         prefersReducedMotion={capability.prefersReducedMotion}
         performanceTier={capability.tier}
       />
+
+      {/* Incoming Pretty Piggies Game Promo Reward Banner (?promo= or localStorage) */}
+      {activeGamePromo && !gamePromoBannerDismissed && (
+        <div
+          role="region"
+          aria-label="Pretty Piggies game reward banner"
+          className="relative z-30 border-b border-rosegold/70 bg-gradient-to-r from-[#260B15] via-[#6B1D3B] to-[#3B1020] px-3 py-2 text-white shadow-md sm:px-6"
+        >
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Tag className="h-4 w-4 shrink-0 text-rosegold-champagne" />
+              <p className="truncate text-xs font-bold sm:text-sm">
+                Pretty Piggies Game Reward Active:{' '}
+                <strong className="text-rosegold-champagne">
+                  {activeGamePromo.discountPercent}% OFF
+                </strong>{' '}
+                with code{' '}
+                <code className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-white">
+                  {activeGamePromo.code}
+                </code>
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsBagOpen(true)}
+                className="min-h-[34px] rounded-full bg-gradient-to-r from-piggie-400 to-rosegold-champagne px-3 text-[11px] font-extrabold text-piggie-950 shadow-sm transition hover:brightness-105 active:scale-95"
+              >
+                Use in Bag →
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss game reward banner"
+                onClick={() => setGamePromoBannerDismissed(true)}
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Incoming Viral Friend Challenge Welcome Banner (/?challenge= or /?c=) */}
       {challengeBanner && (
@@ -680,27 +864,16 @@ export function PreorderLandingPage() {
         </div>
       )}
 
-      {/* 1. Sticky Luxury Header, Editorial Hero Key-Art Stage & Infinite Marquee */}
+      {/* 1. Sticky Luxury Header, Photorealistic Hero Stage & Infinite Marquee */}
       <PreorderHeroStage
         bagCount={totalBagCount}
-        isMotionPaused={isMotionPaused}
-        hasVipPass={Boolean(savedVip)}
-        vipCode={savedVip?.reservationCode}
-        onToggleMotion={() => setIsMotionPaused((prev) => !prev)}
         onOpenBag={() => setIsBagOpen(true)}
-        onOpenVipModal={() => setIsVipModalOpen(true)}
         onScrollToSection={scrollToSection}
         onGlamBurst={triggerGlamBurst}
       />
 
       <main className="relative z-20">
-        {/* 2. Sensory Pigment Ribbon & Interactive Tap-to-Inspect Studio Hotspots */}
-        <SensorySwatchShowcase
-          onJumpToBundleWithProduct={handleJumpToBundleWithProduct}
-          onGlamBurst={triggerGlamBurst}
-        />
-
-        {/* 3. High-Conversion 3-Tier Preorder Bundle Studio + Shade Customizer */}
+        {/* 2. High-Conversion 3-Tier Preorder Bundle Studio + Shade Customizer (Elevated to Section #2!) */}
         <PreorderBundleStudio
           selectedTierId={selectedTierId}
           activePresetId={activePresetId}
@@ -713,10 +886,11 @@ export function PreorderLandingPage() {
           onToggleAddon={handleToggleAddon}
           onPreorderNow={handlePreorderBundleNow}
           onOpenVipModal={() => setIsVipModalOpen(true)}
+          onJumpToMakeoverStudio={() => scrollToSection('makeover-studio')}
           onGlamBurst={triggerGlamBurst}
         />
 
-        {/* 4. Unified Pretty Piggie Makeover Studio (AI Pixar Makeover + Instant Free Algorithm -> Viral Posters -> Preorder Vaults) */}
+        {/* 3. Viral Pretty Piggie Makeover Studio & Personalized Magazine Cover Hub (Elevated to Section #3!) */}
         <UnifiedPreorderMakeoverSection
           supportsWebGL={capability.supportsWebGL}
           prefersReducedMotion={capability.prefersReducedMotion}
@@ -728,63 +902,11 @@ export function PreorderLandingPage() {
           onGlamBurst={triggerGlamBurst}
         />
 
-        {/* Editorial Atelier Craft Banner (Pure Brand Immersion — Stays On Preorder Funnel) */}
-        <section className="reveal-section mx-auto max-w-7xl px-4 pb-6 pt-2 sm:px-6 md:px-8">
-          <div className="overflow-hidden rounded-[2rem] border border-piggie-200/90 bg-white/95 shadow-card-lift backdrop-blur-xl">
-            <div className="grid grid-cols-1 items-center lg:grid-cols-12">
-              <div className="relative lg:col-span-5">
-                <img
-                  src="/preorder/craft-ritual-illustration.jpg"
-                  alt="Dreamy 2D Parisian blush-pink Pretty Piggie beauty vanity mirror with halo LED glow, brushes, and drifting petals"
-                  loading="lazy"
-                  className="aspect-[4/3] h-full w-full object-cover"
-                />
-              </div>
-
-              <div className="p-6 sm:p-8 lg:col-span-7 lg:p-10">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-rosegold-light/70 px-3 py-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-piggie-900">
-                  <Sparkles className="h-3 w-3 text-piggie-600" />
-                  <span>The Pretty Piggie Atelier Standard</span>
-                </span>
-                <h2 className="mt-3 font-serif text-2xl font-bold leading-tight text-piggie-950 sm:text-3xl">
-                  Curated Once. Delivered Ready to Wear.
-                </h2>
-                <p className="mt-2.5 text-sm leading-relaxed text-piggie-800 sm:text-[15px]">
-                  Every Batch #1 vault pairs full-size color cosmetics and
-                  artistry tools selected strictly from our{' '}
-                  <strong className="text-piggie-950">
-                    {CATALOG_RECONCILIATION.verifiedInStock} verified in-stock
-                    formulas
-                  </strong>
-                  —complete with transparent INCI ingredient disclosures,
-                  bilingual safety advisories, and Free U.S. Express Shipping on
-                  every vault.
-                </p>
-                <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      triggerGlamBurst(e.clientX, e.clientY, '#DF648F');
-                      scrollToSection('bundle-studio');
-                    }}
-                    className="btn-luxury-sheen inline-flex min-h-[46px] items-center gap-2 rounded-full bg-piggie-950 px-5 text-xs font-bold text-white shadow-md transition hover:bg-piggie-800 active:scale-95 sm:text-sm"
-                  >
-                    <span>Compare All 3 Preorder Vaults</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsVipModalOpen(true)}
-                    className="inline-flex min-h-[46px] items-center gap-1.5 rounded-full border border-piggie-300 bg-piggie-50/75 px-4 text-xs font-bold text-piggie-950 transition hover:bg-piggie-100"
-                  >
-                    <BookmarkCheck className="h-4 w-4 text-piggie-600" />
-                    <span>Hold Founders Code Free</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+        {/* 4. Real Studio Textures, Interactive 1:1 Flatlay Hotspots & Full Verified INCI Proof */}
+        <SensorySwatchShowcase
+          onJumpToBundleWithProduct={handleJumpToBundleWithProduct}
+          onGlamBurst={triggerGlamBurst}
+        />
 
         {/* 5. Objection-Crushing FAQ Accordion */}
         <section
@@ -843,7 +965,8 @@ export function PreorderLandingPage() {
               <span>Batch #1 Founders Allocation</span>
             </span>
             <h2 className="mx-auto mt-3 max-w-2xl font-serif text-2xl font-bold leading-tight sm:text-4xl">
-              Lock In Your {activeTier.name} Before Batch #1 Closes
+              Lock In Your {activeTier.name.replace(/^The\s+/i, '')} Before
+              Batch #1 Closes
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-xs leading-relaxed text-piggie-200 sm:text-sm">
               Save {activeTier.discountPercent}% with code{' '}
@@ -901,10 +1024,10 @@ export function PreorderLandingPage() {
 
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-semibold text-piggie-800">
             {[
-              ['sensory-showcase', 'Inside the Art'],
               ['bundle-studio', 'Preorder Vaults'],
               ['shade-customizer', 'Customize Shades'],
-              ['makeover-studio', 'Makeover Studio'],
+              ['makeover-studio', 'Free Magazine Cover'],
+              ['sensory-showcase', 'Textures & INCI'],
               ['preorder-faq', 'FAQ'],
             ].map(([id, label]) => (
               <button
@@ -916,6 +1039,25 @@ export function PreorderLandingPage() {
                 {label}
               </button>
             ))}
+            <a
+              href="/game"
+              className="inline-flex items-center gap-1 rounded-full border border-rosegold/70 bg-rosegold-light/40 px-2.5 py-1 text-[11px] font-extrabold text-piggie-950 transition hover:bg-rosegold-light/70"
+            >
+              <Gamepad2 className="h-3 w-3 text-piggie-600" />
+              <span>Play Game</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setIsMotionPaused((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-full border border-piggie-200 bg-piggie-50/70 px-2.5 py-1 text-[11px] font-bold text-piggie-800 hover:bg-piggie-100"
+            >
+              {isMotionPaused ? (
+                <Play className="h-3 w-3 text-piggie-600" />
+              ) : (
+                <Pause className="h-3 w-3 text-piggie-600" />
+              )}
+              <span>{isMotionPaused ? 'Play Ambient Art' : 'Calm Ambient Art'}</span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] font-semibold text-piggie-700">
@@ -976,20 +1118,20 @@ export function PreorderLandingPage() {
         </div>
       )}
 
-      {/* Non-Intrusive Floating VIP Recovery Pill (Desktop/Tablet Only) */}
+      {/* Non-Intrusive Floating VIP Recovery Pill (Desktop Only, Bottom-Left Clearance) */}
       {showVipRecoveryPill &&
         !savedVip &&
         !vipRecoveryDismissed &&
         !isBagOpen &&
         !isVipModalOpen && (
-          <div className="animate-toast-pop fixed bottom-5 right-5 z-40 hidden items-center gap-2 rounded-full border border-rosegold/70 bg-piggie-950/95 py-2 pl-4 pr-2 text-xs text-white shadow-luxury-glass backdrop-blur-xl md:flex">
+          <div className="animate-toast-pop fixed bottom-5 left-5 z-40 hidden items-center gap-2 rounded-full border border-rosegold/70 bg-piggie-950/95 py-2 pl-4 pr-2 text-xs text-white shadow-luxury-glass backdrop-blur-xl xl:flex">
             <BookmarkCheck className="h-4 w-4 shrink-0 text-rosegold-champagne" />
             <button
               type="button"
               onClick={() => setIsVipModalOpen(true)}
               className="font-bold text-piggie-50 hover:text-white"
             >
-              Hold your {activeTier.discountPercent}% Founders code free →
+              Save your shades &amp; {activeTier.discountPercent}% code free →
             </button>
             <button
               type="button"
@@ -1022,6 +1164,7 @@ export function PreorderLandingPage() {
         items={cartItems}
         allProducts={PRETTYPIGGIE_PRODUCTS}
         activeBundleTierId={activeBagBundleTierId}
+        activeGamePromo={activeGamePromo}
         mode="preorder"
         onClose={() => setIsBagOpen(false)}
         onUpdateQuantity={handleUpdateQuantity}
@@ -1029,6 +1172,9 @@ export function PreorderLandingPage() {
         onQuickAddToBag={(product, shade) =>
           handleAddSingleProductToBag(product, shade, 1)
         }
+        onUpgradeBundleTier={handleUpgradeBagBundleTier}
+        onApplyGamePromo={handleApplyGamePromo}
+        onRemoveGamePromo={handleRemoveGamePromo}
         onSelectProduct={(product) => {
           setIsBagOpen(false);
           handleJumpToBundleWithProduct(product.handle);

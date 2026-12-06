@@ -20,6 +20,14 @@ import {
   checkPendingCheckoutCompleted,
 } from '@/lib/shopify';
 import {
+  SavedGamePromo,
+  clearSavedGamePromo,
+  loadActiveGamePromo,
+  parseGamePromoFromUrlSearch,
+  saveGamePromoLocally,
+  validatePromoCodeWithServer,
+} from '@/lib/gamePromoClient';
+import {
   BoutiqueProduct,
   BoutiqueZoneId,
   CartItem,
@@ -89,6 +97,8 @@ export function PrettyPiggieBoutiqueApp() {
   const [isLegalOpen, setIsLegalOpen] = useState<boolean>(false);
   const [activeLegalTab, setActiveLegalTab] =
     useState<LegalPolicyTab>('shipping');
+  const [activeGamePromo, setActiveGamePromo] =
+    useState<SavedGamePromo | null>(null);
 
   const isCartHydratedRef = useRef<boolean>(false);
 
@@ -105,6 +115,20 @@ export function PrettyPiggieBoutiqueApp() {
 
       try {
         const params = new URLSearchParams(window.location.search);
+        const urlPromo = parseGamePromoFromUrlSearch(window.location.search);
+        if (urlPromo) {
+          void validatePromoCodeWithServer(
+            urlPromo.code,
+            urlPromo.promoToken
+          ).then((res) => {
+            if (cancelled || !res.valid) return;
+            saveGamePromoLocally(res.promo);
+            setActiveGamePromo(res.promo);
+          });
+        } else {
+          const stored = loadActiveGamePromo();
+          if (stored) setActiveGamePromo(stored);
+        }
         const modeParam = params.get('mode');
         if (modeParam === '2d') {
           setIs2DMode(true);
@@ -435,10 +459,19 @@ export function PrettyPiggieBoutiqueApp() {
         isOpen={isBagOpen}
         items={cartItems}
         allProducts={products}
+        activeGamePromo={activeGamePromo}
         onClose={() => setIsBagOpen(false)}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onQuickAddToBag={(product, shade) => handleAddToBag(product, shade, 1)}
+        onApplyGamePromo={(promo) => {
+          saveGamePromoLocally(promo);
+          setActiveGamePromo(promo);
+        }}
+        onRemoveGamePromo={() => {
+          clearSavedGamePromo();
+          setActiveGamePromo(null);
+        }}
         onSelectProduct={(product) => {
           setIsBagOpen(false);
           handleSelectProduct(product);

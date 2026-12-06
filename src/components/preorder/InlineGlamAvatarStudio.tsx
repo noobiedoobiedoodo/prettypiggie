@@ -18,8 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  PREORDER_BUNDLES,
   PreorderBundleTierId,
   VibePresetId,
+  matchAvatarAppearanceToVaultShades,
 } from '@/data/preorderBundles';
 import {
   CharacterParameters,
@@ -107,41 +109,6 @@ type InlineAvatarTab =
   | 'face-flair'
   | 'headpieces';
 
-const COLLECTION_TO_VAULT_MATCH: Record<
-  PiggieCollectionId,
-  {
-    tierId: PreorderBundleTierId;
-    presetId: VibePresetId;
-    label: string;
-  }
-> = {
-  'sweet-piggie': {
-    tierId: 'glow-trio',
-    presetId: 'soft-rose-glow',
-    label: 'The Rose-Gold Glow Trio ($78.03)',
-  },
-  'glam-piggie': {
-    tierId: 'signature-glam-vault',
-    presetId: 'soft-rose-glow',
-    label: 'The Signature Full-Glam Vault ($112.37)',
-  },
-  'royal-piggie': {
-    tierId: 'signature-glam-vault',
-    presetId: 'warm-honey-bronze',
-    label: 'The Signature Full-Glam Vault ($112.37)',
-  },
-  'glitter-piggie': {
-    tierId: 'vip-atelier-box',
-    presetId: 'editorial-24k-glam',
-    label: "The VIP Collector's Atelier Box ($185.60)",
-  },
-  'fashion-piggie': {
-    tierId: 'vip-atelier-box',
-    presetId: 'warm-honey-bronze',
-    label: "The VIP Collector's Atelier Box ($185.60)",
-  },
-};
-
 const STUDIO_TABS: Array<{ id: InlineAvatarTab; label: string }> = [
   { id: 'cover-name', label: 'Cover & Name' },
   { id: 'glam-vibe', label: 'Glam & Pose' },
@@ -162,7 +129,9 @@ interface InlineGlamAvatarStudioProps {
   onMatchAvatarToVault: (
     tierId: PreorderBundleTierId,
     presetId: VibePresetId,
-    collectionName: string
+    collectionName: string,
+    customShadeMap?: Record<string, string>,
+    openBagImmediately?: boolean
   ) => void;
   onGlamBurst: (clientX: number, clientY: number, hex?: string) => void;
 }
@@ -201,8 +170,11 @@ export function InlineGlamAvatarStudio({
     issueNumber: coverConfig.issueNumber,
   });
 
-  const [activeTab, setActiveTab] = useState<InlineAvatarTab>('glam-vibe');
-  const [stageViewMode, setStageViewMode] = useState<'doll' | 'cover'>('doll');
+  const [activeTab, setActiveTab] = useState<InlineAvatarTab>('cover-name');
+  const [stageViewMode, setStageViewMode] = useState<'doll' | 'cover'>('cover');
+  const [selectedCoverKitTier, setSelectedCoverKitTier] = useState<
+    'glow-trio' | 'signature-glam-vault'
+  >('signature-glam-vault');
   const [showFaceSliders, setShowFaceSliders] = useState<boolean>(false);
   const [use3DStage, setUse3DStage] = useState<boolean>(false);
   const [showBeforeAfterStage, setShowBeforeAfterStage] =
@@ -271,23 +243,49 @@ export function InlineGlamAvatarStudio({
   }, []);
 
   const activePreset = getMakeupPreset(params.collectionId);
-  const vaultMatch = COLLECTION_TO_VAULT_MATCH[params.collectionId];
   const persona = useMemo(
     () => computePiggiePersona(params, extras),
     [params, extras]
   );
 
+  // Real VERIFIED_IN_STOCK Shopify Vault Shade Match derived from selfie/avatar skin, hair & vibe!
+  const avatarVaultMatch = useMemo(
+    () =>
+      matchAvatarAppearanceToVaultShades({
+        skinToneId: params.skinToneId,
+        hairColorId: params.hairColorId,
+        collectionId: params.collectionId,
+      }),
+    [params.skinToneId, params.hairColorId, params.collectionId]
+  );
+
+  const selectedKitBundle = useMemo(
+    () =>
+      PREORDER_BUNDLES.find((b) => b.id === selectedCoverKitTier) ??
+      PREORDER_BUNDLES[1],
+    [selectedCoverKitTier]
+  );
+
   const matchedSwatches = useMemo(
-    () => [
-      { name: 'Lid Pigment', hex: activePreset.eyeshadowPrimaryHex },
-      { name: 'Cheek Flush', hex: activePreset.blushHex },
-      {
-        name: activePreset.lipShades[params.lipShadeIndex]?.label || 'Lip Glaze',
-        hex: activePreset.lipShades[params.lipShadeIndex]?.hex || '#C84673',
-      },
-      { name: 'Highlight', hex: activePreset.highlighterHex },
-    ],
-    [activePreset, params.lipShadeIndex]
+    () =>
+      avatarVaultMatch.matchedShades.length >= 4
+        ? avatarVaultMatch.matchedShades.slice(0, 4).map((s) => ({
+            name: s.shadeName,
+            hex: s.shadeHex,
+          }))
+        : [
+            { name: 'Lid Pigment', hex: activePreset.eyeshadowPrimaryHex },
+            { name: 'Cheek Flush', hex: activePreset.blushHex },
+            {
+              name:
+                activePreset.lipShades[params.lipShadeIndex]?.label ||
+                'Lip Glaze',
+              hex:
+                activePreset.lipShades[params.lipShadeIndex]?.hex || '#C84673',
+            },
+            { name: 'Highlight', hex: activePreset.highlighterHex },
+          ],
+    [avatarVaultMatch.matchedShades, activePreset, params.lipShadeIndex]
   );
 
   // Live Magazine Cover preview key & asynchronous offscreen synthesis (zero-cost!)
@@ -556,22 +554,22 @@ export function InlineGlamAvatarStudio({
         </div>
       )}
 
-      {/* Algorithm Action Bar */}
+      {/* Makeover Quick-Start Bar (Zero Engineering Jargon) */}
       <div className="flex flex-col gap-3 border-b border-piggie-100 bg-gradient-to-r from-piggie-50/90 via-white to-rosegold-light/45 px-5 py-4 sm:px-7 md:flex-row md:items-center md:justify-between">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-emerald-800 ring-1 ring-emerald-200">
             <Wand2 className="h-3.5 w-3.5 text-emerald-600" />
-            <span>100% On-Device Algorithm • Zero Cost • Custom Magazine Covers</span>
+            <span>Free Instant Makeover • Stays Private on Your Phone</span>
           </span>
           {!embeddedInUnifiedHub && (
             <h2 className="mt-2 font-serif text-2xl font-bold leading-tight text-piggie-950 sm:text-3xl">
-              Design Your Iconic Pretty Piggie &amp; Magazine Cover
+              Put Yourself on a Custom Pretty Piggie Magazine Cover
             </h2>
           )}
           <p className="mt-1 text-xs leading-relaxed text-piggie-800 sm:text-sm">
-            Match your selfie locally, style 14 hairstyles, nose piercings,
-            brows, graphic liner, lip finishes &amp; hand props, then put your
-            name on a real 3D-depth Pretty Piggie cover!
+            Snap a selfie or type your name — style 14 hairstyles, glam liner,
+            brows, nose piercings &amp; props, and auto-match your real Batch #1
+            Vault shades in seconds!
           </p>
         </div>
 
@@ -1920,18 +1918,66 @@ export function InlineGlamAvatarStudio({
             )}
           </div>
 
-          {/* Bottom Conversion Bridge: Apply Pretty Piggie Look Straight Into Preorder Vault */}
-          <div className="mt-5 rounded-2xl border border-piggie-200 bg-gradient-to-r from-piggie-950 via-[#471427] to-piggie-900 p-4 text-white shadow-md">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <span className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-rosegold-champagne">
-                  Matched to Your {persona.title} Look
-                </span>
-                <p className="mt-0.5 truncate font-serif text-base font-bold text-white sm:text-lg">
-                  {vaultMatch.label}
-                </p>
-              </div>
+          {/* Bottom Conversion Bridge: Selfie/Avatar Auto-Matched Verified Shades + 1-Click Add to Bag! */}
+          <div className="mt-5 rounded-2xl border border-rosegold/70 bg-gradient-to-r from-piggie-950 via-[#471427] to-piggie-900 p-4 text-white shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-rosegold-champagne">
+                Auto-Matched Batch #1 Shades for Your Look
+              </span>
+              <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">
+                Code {selectedKitBundle.discountCode} ({selectedKitBundle.discountPercent}% Off + Free Ship)
+              </span>
+            </div>
 
+            {/* Real Verified-In-Stock Matched Shade Chips */}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {avatarVaultMatch.matchedShades.map((ms) => (
+                <span
+                  key={ms.productHandle}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-piggie-50 ring-1 ring-white/15"
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-full ring-1 ring-white/60"
+                    style={{ backgroundColor: ms.shadeHex }}
+                  />
+                  <span>
+                    {ms.productTitle.replace('Single Pan ', '').replace('Automatic ', '')}:{' '}
+                    <strong className="text-white">{ms.shadeName}</strong>
+                  </span>
+                </span>
+              ))}
+            </div>
+
+            {/* 2-Tier Entry Picker (Low-Friction Trio $78.03 vs. Recommended Signature Vault $112.37) */}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {(['glow-trio', 'signature-glam-vault'] as const).map((tid) => {
+                const b = PREORDER_BUNDLES.find((x) => x.id === tid);
+                if (!b) return null;
+                const active = selectedCoverKitTier === tid;
+                return (
+                  <button
+                    key={tid}
+                    type="button"
+                    onClick={() => setSelectedCoverKitTier(tid)}
+                    className={`flex min-h-[42px] items-center justify-between rounded-xl border px-3 py-1.5 text-left transition ${
+                      active
+                        ? 'border-rosegold-champagne bg-white/18 text-white shadow-sm'
+                        : 'border-white/15 bg-white/5 text-piggie-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="truncate text-[11px] font-extrabold">
+                      {b.shortName}
+                      {b.isHeroTier ? ' ★' : ''}
+                    </span>
+                    <span className="ml-1.5 shrink-0 text-[11px] font-bold tabular-nums text-rosegold-champagne">
+                      ${b.preorderPrice.toFixed(2)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
               <button
                 type="button"
                 onClick={(e) => {
@@ -1941,15 +1987,36 @@ export function InlineGlamAvatarStudio({
                     activePreset.eyeshadowPrimaryHex
                   );
                   onMatchAvatarToVault(
-                    vaultMatch.tierId,
-                    vaultMatch.presetId,
-                    activePreset.name
+                    selectedKitBundle.id,
+                    avatarVaultMatch.fallbackPresetId,
+                    persona.title,
+                    avatarVaultMatch.shadeMap,
+                    true
                   );
                 }}
-                className="btn-luxury-sheen flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-piggie-400 via-piggie-300 to-rosegold-champagne px-5 text-xs font-extrabold text-piggie-950 shadow-rose-glow transition hover:brightness-105 active:scale-[0.98] sm:w-auto sm:text-sm"
+                className="btn-luxury-sheen flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-piggie-400 via-piggie-300 to-rosegold-champagne px-5 text-xs font-extrabold text-piggie-950 shadow-rose-glow transition hover:brightness-105 active:scale-[0.98] sm:text-sm"
               >
-                <span>Match &amp; Preorder This Look</span>
+                <span>
+                  Add My Matched Kit to Bag — $
+                  {selectedKitBundle.preorderPrice.toFixed(2)}
+                </span>
                 <ArrowRight className="h-4 w-4 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onMatchAvatarToVault(
+                    selectedKitBundle.id,
+                    avatarVaultMatch.fallbackPresetId,
+                    persona.title,
+                    avatarVaultMatch.shadeMap,
+                    false
+                  )
+                }
+                className="min-h-[40px] shrink-0 rounded-full border border-white/25 bg-white/10 px-4 text-[11px] font-bold text-piggie-100 transition hover:bg-white/20"
+              >
+                Tweak Shades
               </button>
             </div>
           </div>
@@ -1967,12 +2034,16 @@ export function InlineGlamAvatarStudio({
         onChangeCoverConfig={setCoverConfig}
         matchedSwatches={matchedSwatches}
         selfiePreviewUrl={selfiePreviewUrl}
-        matchedVaultLabel={vaultMatch.label}
+        matchedVaultLabel={`${selectedKitBundle.name} ($${selectedKitBundle.preorderPrice.toFixed(2)})`}
+        matchedDiscountCode={selectedKitBundle.discountCode}
+        matchedDiscountPercent={selectedKitBundle.discountPercent}
         onPreorderMatchedVault={() =>
           onMatchAvatarToVault(
-            vaultMatch.tierId,
-            vaultMatch.presetId,
-            activePreset.name
+            selectedKitBundle.id,
+            avatarVaultMatch.fallbackPresetId,
+            persona.title,
+            avatarVaultMatch.shadeMap,
+            true
           )
         }
       />

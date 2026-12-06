@@ -22,6 +22,14 @@ export const ALLOWED_PIGGIE_EVENT_NAMES = [
   'gallery_consent_given',
   'face_tracking_failed',
   'renderer_fallback_activated',
+  'game_opened',
+  'game_round_started',
+  'game_round_completed',
+  'game_promo_claimed',
+  'game_promo_applied',
+  'game_shop_clicked',
+  'game_doll_clicked',
+  'game_score_shared',
 ] as const;
 
 export type PiggieEventName = (typeof ALLOWED_PIGGIE_EVENT_NAMES)[number];
@@ -37,6 +45,7 @@ export interface PiggieEventProps {
   fps?: number;
   faceCount?: number;
   refCode?: string;
+  gameTierId?: 'blush-3' | 'rosegold-5' | 'royal-8';
   errorCode?:
     | 'NO_FACE'
     | 'MULTI_FACE'
@@ -70,6 +79,7 @@ const FORMAT_SET = new Set<string>(['9:16', '1:1']);
 const DELEGATE_SET = new Set<string>(['GPU', 'CPU']);
 const RENDERER_SET = new Set<string>(['webgl', 'canvas2d']);
 const SOURCE_SET = new Set<string>(['camera', 'upload', 'shared-link']);
+const GAME_TIER_SET = new Set<string>(['blush-3', 'rosegold-5', 'royal-8']);
 const ERROR_CODES = new Set<string>([
   'NO_FACE',
   'MULTI_FACE',
@@ -281,6 +291,16 @@ export function validatePiggieAnalyticsPayload(
             };
           }
           cleanProps.refCode = pv;
+          break;
+        case 'gameTierId':
+          if (typeof pv !== 'string' || !GAME_TIER_SET.has(pv)) {
+            return {
+              valid: false,
+              code: 'SCHEMA_VALIDATION_FAILED',
+              field: 'props.gameTierId',
+            };
+          }
+          cleanProps.gameTierId = pv as PiggieEventProps['gameTierId'];
           break;
         case 'errorCode':
           if (typeof pv !== 'string' || !ERROR_CODES.has(pv)) {

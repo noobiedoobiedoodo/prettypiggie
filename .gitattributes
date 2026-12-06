@@ -1,0 +1,4 @@
+# Preserve exact byte SHA-256 hashes for self-hosted MediaPipe WASM JS assets across Windows/Linux
+public/pretty-piggie/wasm/*.js text eol=lf
+public/pretty-piggie/wasm/*.wasm binary
+public/pretty-piggie/models/*.task binary
