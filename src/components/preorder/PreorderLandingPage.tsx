@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
@@ -901,6 +902,50 @@ export function PreorderLandingPage() {
           onMatchLookToVault={handleMatchAvatarToVault}
           onGlamBurst={triggerGlamBurst}
         />
+
+        {/* 3b. Compact Pretty Piggies: The Game Discovery Banner (Mobile & Desktop Mid-Page Entry Without Cluttering Header) */}
+        <section
+          aria-label="Pretty Piggies: The Game"
+          className="reveal-section relative z-20 mx-auto max-w-7xl px-4 pb-6 sm:px-6 sm:pb-10 md:px-8"
+        >
+          <div className="relative overflow-hidden rounded-[1.75rem] border border-rosegold/70 bg-gradient-to-r from-[#260B15] via-[#4A1829] to-[#260B15] p-4 text-white shadow-luxury-glass sm:px-6 sm:py-5">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-piggie-400/20 blur-3xl"
+            />
+            <div className="relative flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="h-16 w-24 shrink-0 overflow-hidden rounded-2xl border border-rosegold/70 bg-piggie-900 shadow-md sm:h-20 sm:w-32">
+                  <img
+                    src="/game/pretty-piggies-game-og.jpg"
+                    alt="Pretty Piggies: The Game"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-[0.15em] text-rosegold-champagne ring-1 ring-white/15">
+                    <Gamepad2 className="h-3 w-3 shrink-0" />
+                    <span>Pretty Piggies: The Game • 45s Arcade</span>
+                  </span>
+                  <h3 className="mt-1 font-serif text-lg font-bold leading-snug text-white sm:text-xl">
+                    Catch Falling Makeup. Win Unique % Off Codes.
+                  </h3>
+                  <p className="mt-0.5 text-xs leading-relaxed text-piggie-200">
+                    Repel luxury cosmetics up &amp; over into the bag, pop 24K Sparkle Orbs, and score 1,500+ for 3%–8% off.
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                href="/game"
+                className="btn-luxury-sheen inline-flex min-h-[46px] w-full shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-piggie-400 via-piggie-300 to-rosegold-champagne px-5 py-2.5 text-xs font-extrabold text-piggie-950 shadow-rose-glow transition hover:brightness-105 active:scale-[0.98] sm:w-auto sm:px-6 sm:text-sm"
+              >
+                <span>Play Pretty Piggies</span>
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </Link>
+            </div>
+          </div>
+        </section>
 
         {/* 4. Real Studio Textures, Interactive 1:1 Flatlay Hotspots & Full Verified INCI Proof */}
         <SensorySwatchShowcase
