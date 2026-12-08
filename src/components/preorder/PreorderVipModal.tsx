@@ -11,7 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { ResolvedPreorderBundleTier } from '@/data/preorderBundles';
-import { BoutiqueProduct, ProductShade } from '@/types/boutique';
+import {
+  BoutiqueProduct,
+  LegalPolicyTab,
+  ProductShade,
+} from '@/types/boutique';
 
 export interface SavedVipReservation {
   reservationCode: string;
@@ -22,6 +26,7 @@ export interface SavedVipReservation {
   discountCode: string;
   discountPercent: number;
   preorderPrice: number;
+  confirmationEmailSent?: boolean;
   shades: Array<{
     productHandle: string;
     productTitle: string;
@@ -38,6 +43,7 @@ interface PreorderVipModalProps {
   onClose: () => void;
   onSavedReservation: (reservation: SavedVipReservation) => void;
   onUpgradeToCheckout: () => void;
+  onOpenLegalTab?: (tab: LegalPolicyTab) => void;
   onGlamBurst: (clientX: number, clientY: number, hex?: string) => void;
 }
 
@@ -49,6 +55,7 @@ export function PreorderVipModal({
   onClose,
   onSavedReservation,
   onUpgradeToCheckout,
+  onOpenLegalTab,
   onGlamBurst,
 }: PreorderVipModalProps) {
   const [email, setEmail] = useState(savedReservation?.email ?? '');
@@ -102,6 +109,7 @@ export function PreorderVipModal({
         reservationCode?: string;
         reservedAtUtc?: string;
         email?: string;
+        confirmationEmailSent?: boolean;
         bundle?: {
           id: string;
           name: string;
@@ -134,6 +142,7 @@ export function PreorderVipModal({
         discountCode: data.bundle.discountCode,
         discountPercent: data.bundle.discountPercent,
         preorderPrice: data.bundle.preorderPrice,
+        confirmationEmailSent: Boolean(data.confirmationEmailSent),
         shades: data.reservedShades || [],
       };
       setFreshReceipt(receipt);
@@ -215,6 +224,9 @@ export function PreorderVipModal({
                   {displayedReceipt.discountCode})
                 </strong>{' '}
                 is locked in for {displayedReceipt.bundleName}.
+                {displayedReceipt.confirmationEmailSent
+                  ? ' We also sent a copy of your pass & shades to your inbox.'
+                  : ''}
               </p>
 
               <div className="mt-4 rounded-2xl border border-piggie-100 bg-piggie-50/70 p-4 text-left">
@@ -379,9 +391,38 @@ export function PreorderVipModal({
                 </span>
               </button>
 
-              <p className="flex items-center justify-center gap-1.5 text-center text-[10px] font-medium text-piggie-600">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Zero payment required • U.S. Batch #1 allocation</span>
+              <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-[10px] font-medium text-piggie-600">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span>
+                  Zero payment required • We never sell your email.{' '}
+                  {onOpenLegalTab ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenLegalTab('privacy');
+                        }}
+                        className="font-bold text-piggie-800 underline underline-offset-2 hover:text-piggie-950"
+                      >
+                        Privacy Policy
+                      </button>{' '}
+                      &amp;{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenLegalTab('terms');
+                        }}
+                        className="font-bold text-piggie-800 underline underline-offset-2 hover:text-piggie-950"
+                      >
+                        Terms
+                      </button>
+                    </>
+                  ) : (
+                    'U.S. Batch #1 allocation'
+                  )}
+                </span>
               </p>
             </form>
           )}

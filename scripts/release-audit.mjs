@@ -261,6 +261,8 @@ async function runStaticAndBundleGates(checks) {
       'images.blankabrand.com',
       'SHOPIFY_ADMIN_ACCESS_TOKEN',
       'GAME_PROMO_SIGNING_SECRET',
+      'RESEND_API_KEY',
+      'EMAIL_UNSUBSCRIBE_SECRET',
       'SHOPIFY_STOREFRONT_ACCESS_TOKEN',
       'SHOPIFY_WEBHOOK_SECRET',
       'GEMINI_API_KEY',
@@ -2045,6 +2047,136 @@ async function runLiveHttpAndAdversarialGates(baseUrl, checks) {
       forgedCheckoutStatus: forgedCheckoutRes.status,
       singleUseLiveCheckoutOk,
       gameRateLimited429,
+    }
+  );
+
+  // Check #32: Resend Email Collection & CAN-SPAM / RFC 8058 Compliance Gates
+  const nlNoConsentRes = await fetch(`${baseUrl}/api/newsletter/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'audit-newsletter@example.com',
+      marketingOptIn: false,
+    }),
+  });
+  const nlBadEmailRes = await fetch(`${baseUrl}/api/newsletter/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'bad-email',
+      marketingOptIn: true,
+    }),
+  });
+  const nlCsrfRes = await fetch(`${baseUrl}/api/newsletter/subscribe`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://evil-attacker.example',
+    },
+    body: JSON.stringify({
+      email: 'audit-newsletter@example.com',
+      marketingOptIn: true,
+    }),
+  });
+  const nlWrongCtRes = await fetch(`${baseUrl}/api/newsletter/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: '{}',
+  });
+  const nlOversizeRes = await fetch(`${baseUrl}/api/newsletter/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'audit-newsletter@example.com',
+      marketingOptIn: true,
+      pad: 'A'.repeat(5000),
+    }),
+  });
+  const nlValidRes = await fetch(`${baseUrl}/api/newsletter/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'audit-newsletter@example.com',
+      marketingOptIn: true,
+      source: 'homepage-drop-club',
+    }),
+  });
+  const nlValidBody = await nlValidRes.json();
+  const nlNoStore = (nlValidRes.headers.get('cache-control') || '').includes(
+    'no-store'
+  );
+
+  const unsubForgedGetRes = await fetch(
+    `${baseUrl}/api/email/unsubscribe?e=audit-newsletter%40example.com&t=0000000000000000000000000000000000000000`
+  );
+  const unsubForgedPostRes = await fetch(
+    `${baseUrl}/api/email/unsubscribe?e=audit-newsletter%40example.com&t=forged`,
+    { method: 'POST', body: 'List-Unsubscribe=One-Click' }
+  );
+
+  let unsubValidGetOk = true;
+  let unsubValidPostOk = true;
+  if (!isRemoteMode) {
+    const resendMod = loadTsModule('src/lib/resendEmail.ts');
+    const signedToken = resendMod.computeUnsubscribeToken(
+      'audit-newsletter@example.com'
+    );
+    const unsubValidGetRes = await fetch(
+      `${baseUrl}/api/email/unsubscribe?e=audit-newsletter%40example.com&t=${encodeURIComponent(
+        signedToken
+      )}`
+    );
+    const unsubValidGetText = await unsubValidGetRes.text();
+    const unsubValidPostRes = await fetch(
+      `${baseUrl}/api/email/unsubscribe?e=audit-newsletter%40example.com&t=${encodeURIComponent(
+        signedToken
+      )}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'List-Unsubscribe=One-Click',
+      }
+    );
+    const unsubValidPostBody = await unsubValidPostRes.json();
+    unsubValidGetOk =
+      unsubValidGetRes.status === 200 &&
+      (unsubValidGetRes.headers.get('cache-control') || '').includes('no-store') &&
+      unsubValidGetText.includes('You Are Unsubscribed');
+    unsubValidPostOk =
+      unsubValidPostRes.status === 200 &&
+      (unsubValidPostRes.headers.get('cache-control') || '').includes('no-store') &&
+      unsubValidPostBody.unsubscribed === true;
+  }
+
+  recordCheck(
+    checks,
+    'RESEND_EMAIL_COLLECTION_AND_COMPLIANCE_GATES',
+    nlNoConsentRes.status === 400 &&
+      nlBadEmailRes.status === 400 &&
+      nlCsrfRes.status === 403 &&
+      nlWrongCtRes.status === 415 &&
+      nlOversizeRes.status === 413 &&
+      nlValidRes.status === 200 &&
+      nlNoStore &&
+      nlValidBody.subscribed === true &&
+      typeof nlValidBody.consentTimestampUtc === 'string' &&
+      unsubForgedGetRes.status === 403 &&
+      unsubForgedPostRes.status === 403 &&
+      unsubValidGetOk &&
+      unsubValidPostOk,
+    {
+      noConsentStatus: nlNoConsentRes.status,
+      badEmailStatus: nlBadEmailRes.status,
+      csrfStatus: nlCsrfRes.status,
+      wrongCtStatus: nlWrongCtRes.status,
+      oversizeStatus: nlOversizeRes.status,
+      validStatus: nlValidRes.status,
+      nlNoStore,
+      emailProvider: nlValidBody.emailProvider,
+      unsubForgedGetStatus: unsubForgedGetRes.status,
+      unsubForgedPostStatus: unsubForgedPostRes.status,
+      unsubValidGetOk,
+      unsubValidPostOk,
     }
   );
 }

@@ -258,46 +258,49 @@ export function LegalComplianceModal({
           {activeTab === 'privacy' && (
             <div className="space-y-3">
               <h3 className="font-serif text-base font-bold text-piggie-950">
-                Privacy Policy & Notice at Collection (CCPA / CPRA • Canadian
-                PIPEDA • CASL • GDPR)
+                Privacy Policy &amp; Notice at Collection (CAN-SPAM • CCPA /
+                CPRA • PIPEDA • CASL)
               </h3>
               <p>
-                <strong>1. Information Collected & Purpose:</strong>{' '}
+                <strong>1. Information Collected &amp; Email Processing (Resend &amp; Shopify):</strong>{' '}
                 PrettyPiggie.com stores your active Shopping Bag locally in your
                 browser (<code>localStorage</code>) containing only public
-                product identifiers, shade selections, and retail prices. If you
-                provide an optional email address in the Shopping Bag Drawer, it
-                is transmitted to Shopify Checkout solely for transactional
-                order confirmation and carrier tracking updates.
+                product identifiers, shade selections, and retail prices. When
+                you save a custom shade palette pass or opt in to our Batch #1
+                VIP Drop List, we collect your email address, selected shade
+                preferences, and explicit opt-in consent timestamp, processed
+                securely via <strong>Resend</strong> (encrypted TLS) solely to
+                deliver your requested pass and (only if you check the opt-in
+                box) Pretty Piggie launch alerts. Checkout emails are processed
+                by Shopify solely for order receipts and carrier tracking.
               </p>
               <p>
-                <strong>2. Canadian PIPEDA Fair Information Principles:</strong>{' '}
-                In accordance with Canada&apos;s{' '}
-                <em>
-                  Personal Information Protection and Electronic Documents Act
-                  (PIPEDA)
-                </em>{' '}
-                and provincial privacy statutes (including Quebec Law 25), we
-                collect, use, and disclose personal information only with your
-                knowledge and consent, limit collection to what is strictly
-                necessary for order fulfillment, and safeguard data via TLS
-                encryption and Shopify&apos;s PCI-DSS Level 1 infrastructure.
-                Data may be processed in the United States and Canada.
+                <strong>2. U.S. CAN-SPAM &amp; One-Click Unsubscribe (RFC 8058):</strong>{' '}
+                Every Pretty Piggie email identifies our brand, includes a
+                signed one-click unsubscribe link and{' '}
+                <code>List-Unsubscribe-Post</code> header, and honors opt-out
+                requests immediately (well within CAN-SPAM&apos;s 10-business-day
+                requirement). Submitting your email strictly to save a shade
+                palette without checking the marketing consent box never adds
+                you to marketing broadcasts.
               </p>
               <p>
-                <strong>3. CASL (Canadian Anti-Spam Legislation) & Marketing Consent:</strong>{' '}
+                <strong>3. Canadian PIPEDA &amp; CASL Express Consent:</strong>{' '}
                 We never send commercial electronic messages (CEMs) without your
                 separate, unchecked-by-default <strong>Express Consent</strong>.
-                Transactional order receipts and shipping alerts are exempt
-                under CASL s. 6(6). You may withdraw marketing consent at any
-                time.
+                Transactional order receipts and requested shade-palette passes
+                are strictly non-promotional. You may withdraw marketing consent
+                at any time in one click.
               </p>
               <p>
-                <strong>4. CCPA / CPRA Rights:</strong> We do not sell or share
-                personal information for cross-context behavioral advertising.
-                Verified Privacy Officer contact details will be published by
-                the Business Owner prior to General Availability (no placeholder
-                contact details are listed in this release candidate).
+                <strong>4. CCPA / CPRA Rights (Know, Delete &amp; Opt-Out):</strong>{' '}
+                We do not sell or share personal information for cross-context
+                behavioral advertising. California and U.S. residents may
+                unsubscribe immediately via any email link or request deletion
+                of stored email records. Verified Privacy Officer contact
+                details will be published by the Business Owner prior to General
+                Availability (no placeholder contact details are listed in this
+                release candidate).
               </p>
             </div>
           )}

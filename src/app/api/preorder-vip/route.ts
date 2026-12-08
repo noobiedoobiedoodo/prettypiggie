@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getPreorderBundleById } from '@/data/preorderBundles';
 import { checkApiRateLimit } from '@/lib/rateLimit';
+import {
+  normalizeEmailAddress,
+  sendVipPaletteConfirmationEmail,
+  upsertResendContact,
+} from '@/lib/resendEmail';
 
 const MAX_BODY_BYTES = 4 * 1024; // 4 KB strict ceiling
 const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -194,6 +199,7 @@ export async function POST(request: Request) {
     }
   }
 
+  const normalizedEmail = normalizeEmailAddress(email);
   const marketingOptIn = body.marketingOptIn === true;
   const reservedAtUtc = new Date().toISOString();
   const reservationCode = `PP-VIP-${crypto
@@ -201,7 +207,34 @@ export async function POST(request: Request) {
     .toString('hex')
     .toUpperCase()}`;
 
-  // Structured first-party server log (ready for Vercel Log Drains / CRM webhook sink)
+  const requestOrigin = request.headers.get('origin') || undefined;
+
+  // Persist subscriber in Resend Global Contacts (+ Segment) with strict consent state,
+  // and send branded transactional shade-palette pass email with RFC 8058 1-click unsubscribe.
+  const [contactSync, emailSend] = await Promise.all([
+    upsertResendContact({
+      email: normalizedEmail,
+      marketingOptIn,
+    }),
+    sendVipPaletteConfirmationEmail({
+      toEmail: normalizedEmail,
+      reservationCode,
+      bundleName: bundle.name,
+      discountCode: bundle.discountCode,
+      discountPercent: bundle.discountPercent,
+      preorderPrice: bundle.preorderPrice,
+      retailTotal: bundle.retailTotal,
+      marketingOptIn,
+      reservedShades: reservedShades.map((s) => ({
+        productTitle: s.productTitle,
+        shadeName: s.shadeName,
+        shadeHex: s.shadeHex,
+      })),
+      requestOrigin,
+    }),
+  ]);
+
+  // Structured redacted first-party server log (no raw PII in stdout logs)
   console.info(
     JSON.stringify({
       channel: 'PREORDER_VIP_RESERVATION',
@@ -210,8 +243,11 @@ export async function POST(request: Request) {
       bundleTierId: bundle.id,
       discountCode: bundle.discountCode,
       marketingOptIn,
-      emailDomain: email.split('@')[1]?.toLowerCase() ?? 'unknown',
+      emailDomain: normalizedEmail.split('@')[1]?.toLowerCase() ?? 'unknown',
       shadeCount: reservedShades.length,
+      emailProvider: contactSync.provider,
+      savedToResend: contactSync.saved,
+      confirmationEmailSent: emailSend.sent,
     })
   );
 
@@ -219,8 +255,12 @@ export async function POST(request: Request) {
     reserved: true,
     reservationCode,
     reservedAtUtc,
-    email,
+    consentTimestampUtc: marketingOptIn ? reservedAtUtc : null,
+    email: normalizedEmail,
     marketingOptIn,
+    emailProvider: contactSync.provider,
+    savedToResend: contactSync.saved,
+    confirmationEmailSent: emailSend.sent,
     bundle: {
       id: bundle.id,
       name: bundle.name,
@@ -230,6 +270,6 @@ export async function POST(request: Request) {
       retailTotal: bundle.retailTotal,
     },
     reservedShades,
-    reservationStoredLocally: true,
+    reservationStoredLocally: !contactSync.saved,
   });
 }

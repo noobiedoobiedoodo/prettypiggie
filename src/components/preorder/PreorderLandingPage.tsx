@@ -85,6 +85,7 @@ import {
 } from './PreorderVipModal';
 import { SensorySwatchShowcase } from './SensorySwatchShowcase';
 import { UnifiedPreorderMakeoverSection } from './UnifiedPreorderMakeoverSection';
+import { VipDropEmailStrip } from './VipDropEmailStrip';
 
 const CART_STORAGE_KEY = 'prettypiggie_boutique_cart_v1';
 const VIP_STORAGE_KEY = 'prettypiggie_preorder_vip_v1';
@@ -1045,6 +1046,12 @@ export function PreorderLandingPage() {
             </div>
           </div>
         </section>
+
+        {/* 7. Compliant Batch #1 VIP Drop-List Email Capture Strip (Resend + CAN-SPAM / CCPA / CASL) */}
+        <VipDropEmailStrip
+          onOpenLegalTab={handleOpenLegal}
+          onGlamBurst={triggerGlamBurst}
+        />
       </main>
 
       {/* Luxury Compliance Footer (extra mobile bottom clearance for sticky thumb-zone bar) */}
@@ -1237,6 +1244,7 @@ export function PreorderLandingPage() {
         onClose={() => setIsVipModalOpen(false)}
         onSavedReservation={handleSavedVipReservation}
         onUpgradeToCheckout={handlePreorderBundleNow}
+        onOpenLegalTab={handleOpenLegal}
         onGlamBurst={triggerGlamBurst}
       />
 
