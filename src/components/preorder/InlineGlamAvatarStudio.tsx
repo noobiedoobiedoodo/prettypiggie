@@ -424,7 +424,7 @@ export function InlineGlamAvatarStudio({
       try {
         const { canvas, previewDataUrl } = await decodeUploadedFileToCanvas(
           file,
-          720
+          1080
         );
         scratchCanvas = canvas;
         setSelfiePreviewUrl(previewDataUrl);
@@ -445,6 +445,8 @@ export function InlineGlamAvatarStudio({
         }));
         setExtras({
           ...createDefaultStyleExtras(initialMatch.recommendedCollectionId),
+          expressionId: 'sweet-smile',
+          eyewearId: 'none',
           extendedHairstyleId: 'none',
         });
         setMatchedSummary(initialMatch);
@@ -484,7 +486,7 @@ export function InlineGlamAvatarStudio({
                 (o) => o.id === inferredExtras.expressionId
               )?.label ?? 'Radiant Smile';
             setStatusNote(
-              `Matched ${exprName}, ${refinedMatch.skinToneLabel} skin & ${refinedMatch.hairColorLabel} hair — 100% on-device!`
+              `Matched ${exprName}, ${refinedMatch.eyeColorLabel} eyes, ${refinedMatch.skinToneLabel} skin & ${refinedMatch.hairColorLabel} hair!`
             );
           } else {
             setStatusNote(
@@ -1557,6 +1559,14 @@ export function InlineGlamAvatarStudio({
                           min: -0.6,
                           max: 0.85,
                           pct: Math.round(((params.proportions.eyeScale + 1) / 2) * 100),
+                        },
+                        {
+                          key: 'eyeTilt' as const,
+                          label: 'Eye Tilt & Shape',
+                          val: params.proportions.eyeTilt,
+                          min: -0.85,
+                          max: 0.85,
+                          pct: Math.round(((params.proportions.eyeTilt + 1) / 2) * 100),
                         },
                         {
                           key: 'snoutScale' as const,

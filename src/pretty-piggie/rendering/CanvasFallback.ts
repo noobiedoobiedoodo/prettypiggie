@@ -2135,16 +2135,28 @@ export function renderPrettyPiggie2DFallback(
   ctx.fillRect(cx - fw, cy - fh, fw * 2, fh * 0.62);
   ctx.restore();
 
-  // 5. GLASSY BRATZ-MEETS-PIXAR DOLL EYES (60fps Blink + 6 Expressions!)
-  const eyeSpanX = fw * (0.42 + params.proportions.eyeSpacing * 0.06);
+  // 5. GLASSY BRATZ-MEETS-PIXAR DOLL EYES (60fps Blink + Selfie Eye Shape/Tilt + 6 Expressions!)
+  const eyeSpanX = fw * (0.415 + params.proportions.eyeSpacing * 0.08);
   const eyeY = cy - fh * 0.11;
-  const eyeR = r * 0.228 * rig.eyeScale * (style.expressionId === 'starry-gasp' ? 1.07 : 1.0);
+  const eyeR =
+    r *
+    0.224 *
+    (1 + params.proportions.eyeScale * 0.21) *
+    (style.expressionId === 'starry-gasp' ? 1.07 : 1.0);
 
   for (const side of [-1, 1]) {
     const ex = cx + side * eyeSpanX;
     const isWinkingEye = style.expressionId === 'flirty-wink' && side === 1;
     const isSmirk = style.expressionId === 'boss-smirk';
     const isClosed = isWinkingEye || blink > 0.72;
+
+    // Apply genuine selfie-matched canthal tilt around each eye center
+    // (+eyeTilt lifts outer corner like cat/almond eyes; -eyeTilt gives soft dreamy downward eyes)
+    const eyeTiltAngle = -side * params.proportions.eyeTilt * 0.24;
+    ctx.save();
+    ctx.translate(ex, eyeY);
+    ctx.rotate(eyeTiltAngle);
+    ctx.translate(-ex, -eyeY);
 
     // Multi-layered Smoky / Graphic Cut-Crease Eyeshadow (6 Eye Glam Styles!)
     const eyeGlam = style.eyeGlamId;
@@ -2257,10 +2269,22 @@ export function renderPrettyPiggie2DFallback(
         drawFourPointStar(ctx, ex + side * eyeR * 1.25, eyeY - eyeR * 0.38, eyeR * 0.28, '#FFFFFF');
       }
     } else {
-      // Almond Bratz-meets-Pixar Open Doll Eye!
+      // Almond / Doe Bratz-meets-Pixar Open Doll Eye reflecting real selfie shape!
       const openScale = Math.max(0.18, (1 - blink * 0.9) * (isSmirk ? 0.84 : 1.0));
-      const eyeH = eyeR * 0.96 * openScale;
-      const eyeW = eyeR * 1.15;
+      const glamHeightFactor =
+        eyeGlam === 'fox-siren'
+          ? 0.86
+          : eyeGlam === 'dolly-doe'
+          ? 1.08
+          : 1.0;
+      const proportionOpenness =
+        0.89 + ((params.proportions.eyeScale + 1) * 0.5) * 0.22;
+      const eyeH = eyeR * 0.95 * openScale * glamHeightFactor * proportionOpenness;
+      const eyeW =
+        eyeR *
+        (1.14 +
+          (eyeGlam === 'fox-siren' ? 0.1 : 0) -
+          params.proportions.eyeScale * 0.04);
 
       const drawEyeAperture = () => {
         ctx.beginPath();
@@ -2296,20 +2320,20 @@ export function renderPrettyPiggie2DFallback(
       ctx.fillStyle = scleraGrad;
       ctx.fillRect(ex - eyeW * 1.2, eyeY - eyeH * 1.2, eyeW * 2.4, eyeH * 2.4);
 
-      // Detailed Starburst Glassy Iris
-      const irisR = eyeR * 0.77;
+      // Detailed Starburst Glassy Iris (vivid true-to-selfie iris color!)
+      const irisR = eyeR * 0.78;
       const irisY = eyeY + eyeR * 0.03;
       const irisGrad = ctx.createRadialGradient(
         ex,
-        irisY + irisR * 0.22,
+        irisY + irisR * 0.2,
         irisR * 0.14,
         ex,
         irisY,
         irisR
       );
-      irisGrad.addColorStop(0, mixHex(eye.irisHex, '#FFFFFF', 0.34));
-      irisGrad.addColorStop(0.55, eye.irisHex);
-      irisGrad.addColorStop(0.84, mixHex(eye.irisHex, eye.rimHex, 0.72));
+      irisGrad.addColorStop(0, mixHex(eye.irisHex, '#FFFFFF', 0.44));
+      irisGrad.addColorStop(0.58, eye.irisHex);
+      irisGrad.addColorStop(0.86, mixHex(eye.irisHex, eye.rimHex, 0.68));
       irisGrad.addColorStop(1, eye.rimHex);
       ctx.fillStyle = irisGrad;
       ctx.beginPath();
@@ -2317,12 +2341,12 @@ export function renderPrettyPiggie2DFallback(
       ctx.fill();
 
       // 18 Delicate Radial Iris Starburst Fibers
-      ctx.strokeStyle = mixHex(eye.irisHex, '#FFFFFF', 0.45, 0.34);
+      ctx.strokeStyle = mixHex(eye.irisHex, '#FFFFFF', 0.52, 0.38);
       ctx.lineWidth = Math.max(1, size * 0.002);
       for (let f = 0; f < 18; f += 1) {
         const ang = (f / 18) * Math.PI * 2;
         ctx.beginPath();
-        ctx.moveTo(ex + Math.cos(ang) * irisR * 0.38, irisY + Math.sin(ang) * irisR * 0.38);
+        ctx.moveTo(ex + Math.cos(ang) * irisR * 0.36, irisY + Math.sin(ang) * irisR * 0.36);
         ctx.lineTo(ex + Math.cos(ang) * irisR * 0.86, irisY + Math.sin(ang) * irisR * 0.86);
         ctx.stroke();
       }
@@ -2334,28 +2358,28 @@ export function renderPrettyPiggie2DFallback(
         1,
         ex,
         irisY + irisR * 0.48,
-        irisR * 0.62
+        irisR * 0.64
       );
-      bounceGrad.addColorStop(0, mixHex(eye.irisHex, '#FFF7FC', 0.72, 0.85));
+      bounceGrad.addColorStop(0, mixHex(eye.irisHex, '#FFF7FC', 0.78, 0.88));
       bounceGrad.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = bounceGrad;
       ctx.beginPath();
-      ctx.arc(ex, irisY + irisR * 0.36, irisR * 0.62, 0, Math.PI);
+      ctx.arc(ex, irisY + irisR * 0.36, irisR * 0.64, 0, Math.PI);
       ctx.fill();
 
-      // Velvety Deep Pupil
+      // Velvety Deep Pupil (proportioned so blue/green/hazel/amber iris rings shine clearly)
       ctx.fillStyle = '#14060C';
       ctx.beginPath();
-      ctx.arc(ex, irisY, irisR * 0.45, 0, Math.PI * 2);
+      ctx.arc(ex, irisY, irisR * 0.39, 0, Math.PI * 2);
       ctx.fill();
 
-      // Warm Upper-Lid Cast Shadow across top of sclera & iris (adds instant 3D realism!)
-      const lidShadow = ctx.createLinearGradient(ex, eyeY - eyeH, ex, eyeY + eyeH * 0.1);
-      lidShadow.addColorStop(0, 'rgba(38, 10, 24, 0.56)');
-      lidShadow.addColorStop(0.55, 'rgba(38, 10, 24, 0.16)');
+      // Soft Upper-Lid Cast Shadow across top of sclera & iris (adds 3D depth without muting iris color)
+      const lidShadow = ctx.createLinearGradient(ex, eyeY - eyeH, ex, eyeY + eyeH * 0.04);
+      lidShadow.addColorStop(0, 'rgba(38, 10, 24, 0.38)');
+      lidShadow.addColorStop(0.55, 'rgba(38, 10, 24, 0.1)');
       lidShadow.addColorStop(1, 'rgba(38, 10, 24, 0)');
       ctx.fillStyle = lidShadow;
-      ctx.fillRect(ex - eyeW * 1.2, eyeY - eyeH * 1.2, eyeW * 2.4, eyeH * 1.3);
+      ctx.fillRect(ex - eyeW * 1.2, eyeY - eyeH * 1.2, eyeW * 2.4, eyeH * 1.24);
 
       // Triple Pixar Studio Catchlights!
       ctx.fillStyle = '#FFFFFF';
@@ -2503,6 +2527,9 @@ export function renderPrettyPiggie2DFallback(
         ctx.stroke();
       }
     }
+
+    // End per-eye canthal tilt transform before sculpting independent eyebrows
+    ctx.restore();
 
     // 6 Personalizable Sculpted Eyebrow Shapes!
     const browShape = style.browShapeId;

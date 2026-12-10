@@ -59,6 +59,169 @@ function rgbSaturation(c: Rgb): number {
   return max === 0 ? 0 : (max - min) / max;
 }
 
+function rgbToHsv(c: Rgb): { h: number; s: number; v: number } {
+  const r = c.r / 255;
+  const g = c.g / 255;
+  const b = c.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d > 1e-5) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  const s = max === 0 ? 0 : d / max;
+  return { h, s, v: max };
+}
+
+/**
+ * Samples strictly the annular iris ring (excluding central black pupil, top eyelid shadow,
+ * dark eyelashes, and white specular glare) so real iris color is never diluted.
+ */
+function sampleIrisRing(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  nx: number,
+  ny: number,
+  irisRadiusPx: number,
+  wbGain: { r: number; g: number; b: number }
+): { rgb: Rgb; count: number } | null {
+  const cx = nx * w;
+  const cy = ny * h;
+  const outerR = Math.max(3.5, irisRadiusPx * 0.88);
+  const innerR = Math.max(1.2, irisRadiusPx * 0.4);
+  const rCeil = Math.ceil(outerR);
+  const x0 = Math.max(0, Math.floor(cx - rCeil));
+  const y0 = Math.max(0, Math.floor(cy - rCeil));
+  const sw = Math.min(w - x0, rCeil * 2 + 1);
+  const sh = Math.min(h - y0, rCeil * 2 + 1);
+  if (sw <= 0 || sh <= 0) return null;
+
+  const data = ctx.getImageData(x0, y0, sw, sh).data;
+  const candidates: Array<{ r: number; g: number; b: number; luma: number; sat: number }> = [];
+
+  for (let py = 0; py < sh; py += 1) {
+    const dy = y0 + py - cy;
+    // Skip upper eyelid lash overhang (top 35% of iris is often shaded by upper lashes)
+    if (dy < -outerR * 0.48) continue;
+    for (let px = 0; px < sw; px += 1) {
+      const dx = x0 + px - cx;
+      const dist = Math.hypot(dx, dy);
+      if (dist < innerR || dist > outerR) continue;
+
+      const idx = (py * sw + px) * 4;
+      if (data[idx + 3] < 180) continue;
+
+      // Apply ambient sclera white-balance compensation
+      const r = Math.max(0, Math.min(255, data[idx] * wbGain.r));
+      const g = Math.max(0, Math.min(255, data[idx + 1] * wbGain.g));
+      const b = Math.max(0, Math.min(255, data[idx + 2] * wbGain.b));
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = rgbSaturation({ r, g, b });
+
+      // Skip bright white catchlight reflections and pure pitch-black pupil/lash bleed
+      if (luma > 218 && sat < 0.18) continue;
+      if (luma < 14) continue;
+      candidates.push({ r, g, b, luma, sat });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  // Sort by luminance and take the middle 60% (trimmed mean rejects outlier highlights & shadow specks)
+  candidates.sort((a, b) => a.luma - b.luma);
+  const start = Math.floor(candidates.length * 0.2);
+  const end = Math.max(start + 1, Math.ceil(candidates.length * 0.85));
+
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  let totalW = 0;
+  for (let i = start; i < end; i += 1) {
+    const c = candidates[i];
+    // Weight clearer chromatic iris fibers slightly higher than muddy shadow pixels
+    const weight = 1 + c.sat * 1.4;
+    sr += c.r * weight;
+    sg += c.g * weight;
+    sb += c.b * weight;
+    totalW += weight;
+  }
+
+  if (totalW <= 0) return null;
+  return {
+    rgb: {
+      r: Math.round(sr / totalW),
+      g: Math.round(sg / totalW),
+      b: Math.round(sb / totalW),
+    },
+    count: end - start,
+  };
+}
+
+/**
+ * Classifies a white-balanced iris RGB into Pretty Piggie's natural + editorial eye palette.
+ */
+export function classifyEyeColorFromRgb(eyeRgb: Rgb): (typeof PIGGIE_EYE_COLORS)[number] {
+  const { h, s } = rgbToHsv(eyeRgb);
+  const luma = rgbLuminance(eyeRgb);
+  const bMinusR = eyeRgb.b - eyeRgb.r;
+  const gMinusR = eyeRgb.g - eyeRgb.r;
+  const gMinusB = eyeRgb.g - eyeRgb.b;
+
+  const byId = (id: string) =>
+    PIGGIE_EYE_COLORS.find((e) => e.id === id) ?? PIGGIE_EYE_COLORS[0];
+
+  // 1. Cool Gray / Ice Blue-Gray eyes (very low saturation, bright, NOT warm brown)
+  if (s < 0.15 && luma >= 74 && eyeRgb.r - eyeRgb.b <= 12) {
+    return byId('silver-mist');
+  }
+
+  // 2. Blue / Sapphire / Aqua eyes
+  if (
+    (h >= 178 && h <= 255 && s >= 0.15 && luma >= 42) ||
+    (bMinusR >= 12 && s >= 0.15 && eyeRgb.b >= eyeRgb.g - 6 && luma >= 46)
+  ) {
+    return byId('sapphire-sky');
+  }
+
+  // 3. Green / Emerald / Olive-Green eyes
+  if (
+    (h >= 72 && h < 178 && s >= 0.14 && luma >= 42) ||
+    (gMinusR >= 4 && gMinusB >= 4 && luma >= 44)
+  ) {
+    return byId('emerald-mist');
+  }
+
+  // 4. Violet / Amethyst tinted contacts or lighting
+  if (h > 255 && h <= 318 && s >= 0.22 && luma >= 55) {
+    return byId('amethyst-glow');
+  }
+
+  // 5. Bright Golden Amber eyes (luminous warm gold-orange)
+  if (h >= 22 && h <= 46 && s >= 0.42 && luma >= 116) {
+    return byId('golden-amber');
+  }
+
+  // 6. Hazel / Warm Light-Medium Brown-Green eyes
+  if (
+    (h >= 38 && h < 72 && s >= 0.15 && luma >= 64) ||
+    (luma >= 84 && eyeRgb.r > eyeRgb.b + 12 && eyeRgb.g > eyeRgb.b + 5)
+  ) {
+    return byId('honey-hazel');
+  }
+
+  // 7. Deep Dark Brown / Almost-Black Espresso eyes
+  if (luma < 52) {
+    return byId('espresso-noir');
+  }
+
+  // 8. Classic Warm Chocolate Brown eyes
+  return byId('velvet-cocoa');
+}
+
 function samplePatchAverage(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -395,42 +558,74 @@ export function sampleSelfieAppearance(
     PIGGIE_HAIRSTYLE_OPTIONS.find((s) => s.id === matchedHairstyleId) ??
     PIGGIE_HAIRSTYLE_OPTIONS[0];
 
-  // 4. Sample Eye Iris Color around eye centers (filtering out white sclera & pure black pupil)
+  // 4. Sample Eye Iris Color using Exact Iris Rings + Sclera Ambient White-Balance
+  const leftScleraPt = regions?.leftSclera;
+  const rightScleraPt = regions?.rightSclera;
+  const scleraSample =
+    ctx && leftScleraPt && rightScleraPt
+      ? combineSamples([
+          samplePatchAverage(
+            ctx,
+            w,
+            h,
+            leftScleraPt.x,
+            leftScleraPt.y,
+            Math.max(2, w * faceW * 0.018),
+            { minLuma: 135, maxLuma: 248 }
+          ),
+          samplePatchAverage(
+            ctx,
+            w,
+            h,
+            rightScleraPt.x,
+            rightScleraPt.y,
+            Math.max(2, w * faceW * 0.018),
+            { minLuma: 135, maxLuma: 248 }
+          ),
+        ])
+      : null;
+
+  // Neutralize warm indoor/lamp color cast using sclera white reference (clamped safely)
+  let wbGain = { r: 1, g: 1, b: 1 };
+  if (scleraSample && rgbSaturation(scleraSample) < 0.32) {
+    const grayRef = (scleraSample.r + scleraSample.g + scleraSample.b) / 3;
+    const clampGain = (v: number) => Math.max(0.76, Math.min(1.32, v));
+    wbGain = {
+      r: clampGain(grayRef / Math.max(40, scleraSample.r)),
+      g: clampGain(grayRef / Math.max(40, scleraSample.g)),
+      b: clampGain(grayRef / Math.max(40, scleraSample.b)),
+    };
+  }
+
+  const leftIrisPx = Math.max(
+    4,
+    (regions?.leftIrisRadius ?? faceW * 0.055) * Math.hypot(w, h) * 0.707
+  );
+  const rightIrisPx = Math.max(
+    4,
+    (regions?.rightIrisRadius ?? faceW * 0.055) * Math.hypot(w, h) * 0.707
+  );
+
   const eyeRgb = ctx
     ? combineSamples([
-        samplePatchAverage(ctx, w, h, leftEyePt.x, leftEyePt.y, Math.max(3, w * faceW * 0.032), {
-          minLuma: 26,
-          maxLuma: 185,
+        sampleIrisRing(ctx, w, h, leftEyePt.x, leftEyePt.y, leftIrisPx, wbGain),
+        sampleIrisRing(ctx, w, h, rightEyePt.x, rightEyePt.y, rightIrisPx, wbGain),
+      ]) ??
+      combineSamples([
+        samplePatchAverage(ctx, w, h, leftEyePt.x, leftEyePt.y, Math.max(3, leftIrisPx * 0.7), {
+          minLuma: 18,
+          maxLuma: 205,
         }),
-        samplePatchAverage(ctx, w, h, rightEyePt.x, rightEyePt.y, Math.max(3, w * faceW * 0.032), {
-          minLuma: 26,
-          maxLuma: 185,
+        samplePatchAverage(ctx, w, h, rightEyePt.x, rightEyePt.y, Math.max(3, rightIrisPx * 0.7), {
+          minLuma: 18,
+          maxLuma: 205,
         }),
       ])
     : null;
 
-  let matchedEye = PIGGIE_EYE_COLORS[0]; // Velvet Cocoa default
-  if (eyeRgb) {
-    // Only pick blue/green/violet irises if the sampled iris genuinely shows chromatic tint
-    const isBlueish = eyeRgb.b > eyeRgb.r + 12 && eyeRgb.b > eyeRgb.g - 4;
-    const isGreenish = eyeRgb.g > eyeRgb.r + 6 && eyeRgb.g > eyeRgb.b + 4;
-    const isWarmHazel =
-      rgbLuminance(eyeRgb) > 82 && eyeRgb.r > eyeRgb.b + 18 && eyeRgb.g > eyeRgb.b + 6;
-
-    if (isBlueish) {
-      matchedEye =
-        PIGGIE_EYE_COLORS.find((e) => e.id === 'sapphire-sky') ?? matchedEye;
-    } else if (isGreenish) {
-      matchedEye =
-        PIGGIE_EYE_COLORS.find((e) => e.id === 'emerald-mist') ?? matchedEye;
-    } else if (isWarmHazel) {
-      matchedEye =
-        PIGGIE_EYE_COLORS.find((e) => e.id === 'honey-hazel') ?? matchedEye;
-    } else {
-      matchedEye =
-        PIGGIE_EYE_COLORS.find((e) => e.id === 'velvet-cocoa') ?? matchedEye;
-    }
-  }
+  const matchedEye = eyeRgb
+    ? classifyEyeColorFromRgb(eyeRgb)
+    : PIGGIE_EYE_COLORS[0];
 
   // 5. Recommend a flattering Pretty Piggie Glam Collection based on complexion warmth & contrast
   const skinLuma = skinRgb ? rgbLuminance(skinRgb) : 180;

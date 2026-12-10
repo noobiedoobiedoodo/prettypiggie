@@ -171,6 +171,9 @@ export const PIGGIE_EYE_COLORS: ReadonlyArray<{
   { id: 'sapphire-sky', label: 'Sapphire Sky', irisHex: '#4F7CAC', rimHex: '#1D3552' },
   { id: 'emerald-mist', label: 'Emerald Mist', irisHex: '#4C8B73', rimHex: '#1B4234' },
   { id: 'amethyst-glow', label: 'Amethyst Glow', irisHex: '#82589F', rimHex: '#361E4A' },
+  { id: 'espresso-noir', label: 'Deep Espresso', irisHex: '#3D231A', rimHex: '#140906' },
+  { id: 'silver-mist', label: 'Ice Gray-Blue', irisHex: '#7D96AA', rimHex: '#304455' },
+  { id: 'golden-amber', label: 'Golden Amber', irisHex: '#BC822D', rimHex: '#52340B' },
 ] as const;
 
 export interface BoundedProportions {

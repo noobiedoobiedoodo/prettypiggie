@@ -421,24 +421,36 @@ export function inferStyleExtrasFromSelfie(
   if (!extraction?.valid) return base;
 
   const b = extraction.blendshapes;
-  const blinkDiff = Math.abs((b.eyeBlinkLeft || 0) - (b.eyeBlinkRight || 0));
+  const blinkL = b.eyeBlinkLeft || 0;
+  const blinkR = b.eyeBlinkRight || 0;
+  const maxBlink = Math.max(blinkL, blinkR);
+  const minBlink = Math.min(blinkL, blinkR);
+  const blinkDiff = Math.abs(blinkL - blinkR);
+  const squintAvg = ((b.eyeSquintLeft || 0) + (b.eyeSquintRight || 0)) * 0.5;
   const pucker = (b.mouthPucker || 0) + (b.mouthFunnel || 0) * 0.5;
   const smileAvg = ((b.mouthSmileLeft || 0) + (b.mouthSmileRight || 0)) * 0.5;
   const smileAsym = Math.abs((b.mouthSmileLeft || 0) - (b.mouthSmileRight || 0));
   const jawOpen = b.jawOpen || 0;
   const browUp = b.browInnerUp || 0;
 
-  let expressionId: PiggieExpressionId = base.expressionId;
-  if (blinkDiff > 0.24) {
+  // Require an intentional wink (one eye genuinely closed >0.62 while the other stays open <0.25)
+  // so slight angled-head shadow never falsely closes an eye on open-eyed selfies!
+  let expressionId: PiggieExpressionId = 'sweet-smile';
+  if (maxBlink > 0.62 && minBlink < 0.25 && blinkDiff > 0.42) {
     expressionId = 'flirty-wink';
-  } else if (pucker > 0.22) {
+  } else if (pucker > 0.26) {
     expressionId = 'kissy-pout';
-  } else if (jawOpen > 0.26 || browUp > 0.34) {
+  } else if (jawOpen > 0.3 || browUp > 0.42) {
     expressionId = 'starry-gasp';
-  } else if (smileAsym > 0.14 || extraction.smileIntensity < 0.34) {
+  } else if (
+    smileAsym > 0.18 ||
+    (extraction.smileIntensity < 0.28 && squintAvg > 0.18)
+  ) {
     expressionId = 'boss-smirk';
-  } else if (smileAvg > 0.35 || extraction.smileIntensity > 0.62) {
+  } else if (smileAvg > 0.32 || extraction.smileIntensity > 0.58) {
     expressionId = 'sweet-smile';
+  } else {
+    expressionId = 'cheeky-glam';
   }
 
   const browShapeId: PiggieBrowShapeId =
@@ -448,10 +460,20 @@ export function inferStyleExtrasFromSelfie(
       ? 'straight-editorial'
       : 'feathered-fluffy';
 
+  // Match eye shape / glam liner silhouette to selfie eye tilt & roundness
+  const eyeGlamId: PiggieEyeGlamId =
+    extraction.canthalTiltRad > 0.085 && extraction.eyeAspectRatio < 0.33
+      ? 'fox-siren'
+      : extraction.eyeAspectRatio > 0.35
+      ? 'dolly-doe'
+      : base.eyeGlamId;
+
   return {
     ...base,
     expressionId,
     browShapeId,
+    eyeGlamId,
+    eyewearId: 'none',
     extendedHairstyleId: 'none',
   };
 }

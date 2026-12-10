@@ -20,6 +20,8 @@ export interface ExtractedFacialFeatures {
   interOcularRatio: number;
   /** Eye width + openness composite ratio (~0.21..0.29 typical) */
   eyeProminenceRatio: number;
+  /** Eye vertical height / horizontal width aspect ratio (~0.22 sleek almond .. ~0.42 round doe) */
+  eyeAspectRatio: number;
   /** Canthal tilt in radians (positive = upward outer corner) */
   canthalTiltRad: number;
   /** Bizygomatic cheek width divided by forehead-to-chin height (~0.76..0.96 typical) */
@@ -49,6 +51,12 @@ export interface ExtractedFacialFeatures {
     rightCheek: { x: number; y: number };
     leftEye: { x: number; y: number };
     rightEye: { x: number; y: number };
+    /** Exact iris radii in normalized image coordinates (when 478 iris landmarks exist) */
+    leftIrisRadius?: number;
+    rightIrisRadius?: number;
+    /** Sclera white-balance reference anchors flanking each iris */
+    leftSclera?: { x: number; y: number };
+    rightSclera?: { x: number; y: number };
     chin: { x: number; y: number };
     faceWidth: number;
     faceHeight: number;
@@ -146,6 +154,7 @@ export function extractFacialFeatures(params: {
       additionalFacesDetected: false,
       interOcularRatio: 0.46,
       eyeProminenceRatio: 0.25,
+      eyeAspectRatio: 0.31,
       canthalTiltRad: 0.04,
       faceWidthToHeightRatio: 0.85,
       cheekFullnessRatio: 0.72,
@@ -200,8 +209,32 @@ export function extractFacialFeatures(params: {
   const upperLip = pts[13];
   const lowerLip = pts[14];
 
-  const leftEyeCenter = midpoint(leftEyeOuter, leftEyeInner);
-  const rightEyeCenter = midpoint(rightEyeInner, rightEyeOuter);
+  const leftEyeMid = midpoint(leftEyeOuter, leftEyeInner);
+  const rightEyeMid = midpoint(rightEyeInner, rightEyeOuter);
+
+  // Use exact MediaPipe 478-point iris centers & radii when available (468..477)
+  const hasIrisLandmarks = pts.length >= 478 && Boolean(pts[468]) && Boolean(pts[473]);
+  const leftIrisCenter = hasIrisLandmarks ? pts[468] : leftEyeMid;
+  const rightIrisCenter = hasIrisLandmarks ? pts[473] : rightEyeMid;
+  const leftIrisRadius = hasIrisLandmarks
+    ? Math.max(0.004, (dist2D(pts[468], pts[469]) + dist2D(pts[468], pts[471])) * 0.5)
+    : dist2D(leftEyeOuter, leftEyeInner) * 0.23;
+  const rightIrisRadius = hasIrisLandmarks
+    ? Math.max(0.004, (dist2D(pts[473], pts[474]) + dist2D(pts[473], pts[476])) * 0.5)
+    : dist2D(rightEyeInner, rightEyeOuter) * 0.23;
+
+  // Sclera white-balance anchors: midpoint between iris center and outer/inner corner
+  const leftSclera = {
+    x: finiteCoord(leftIrisCenter.x) * 0.35 + finiteCoord(leftEyeOuter.x) * 0.65,
+    y: finiteCoord(leftIrisCenter.y) * 0.6 + finiteCoord(leftEyeOuter.y) * 0.4,
+  };
+  const rightSclera = {
+    x: finiteCoord(rightIrisCenter.x) * 0.35 + finiteCoord(rightEyeOuter.x) * 0.65,
+    y: finiteCoord(rightIrisCenter.y) * 0.6 + finiteCoord(rightEyeOuter.y) * 0.4,
+  };
+
+  const leftEyeCenter = leftEyeMid;
+  const rightEyeCenter = rightEyeMid;
 
   const cheekWidth = Math.max(0.05, dist2D(leftCheek, rightCheek));
   const faceHeight = Math.max(0.05, dist2D(forehead, chin));
@@ -240,6 +273,10 @@ export function extractFacialFeatures(params: {
   const avgEyeSpan =
     ((leftEyeW + rightEyeW) * 0.5 + (leftEyeH + rightEyeH) * 0.85) /
     normCheekWidth;
+  const eyeAspectRatio =
+    (leftEyeH / Math.max(1e-4, leftEyeW) +
+      rightEyeH / Math.max(1e-4, rightEyeW)) *
+    0.5;
 
   // Canthal tilt (corrected for overall head roll)
   const leftTilt = Math.atan2(
@@ -305,6 +342,7 @@ export function extractFacialFeatures(params: {
     additionalFacesDetected: validFaces.length > 1,
     interOcularRatio,
     eyeProminenceRatio: avgEyeSpan,
+    eyeAspectRatio: Math.max(0.14, Math.min(0.6, eyeAspectRatio)),
     canthalTiltRad,
     faceWidthToHeightRatio,
     cheekFullnessRatio,
@@ -332,12 +370,22 @@ export function extractFacialFeatures(params: {
         y: Math.max(0.05, Math.min(0.95, finiteCoord(rightMidCheek.y))),
       },
       leftEye: {
-        x: Math.max(0.05, Math.min(0.95, finiteCoord(leftEyeCenter.x))),
-        y: Math.max(0.05, Math.min(0.95, finiteCoord(leftEyeCenter.y))),
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(leftIrisCenter.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(leftIrisCenter.y))),
       },
       rightEye: {
-        x: Math.max(0.05, Math.min(0.95, finiteCoord(rightEyeCenter.x))),
-        y: Math.max(0.05, Math.min(0.95, finiteCoord(rightEyeCenter.y))),
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(rightIrisCenter.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(rightIrisCenter.y))),
+      },
+      leftIrisRadius,
+      rightIrisRadius,
+      leftSclera: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(leftSclera.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(leftSclera.y))),
+      },
+      rightSclera: {
+        x: Math.max(0.05, Math.min(0.95, finiteCoord(rightSclera.x))),
+        y: Math.max(0.05, Math.min(0.95, finiteCoord(rightSclera.y))),
       },
       chin: {
         x: Math.max(0.05, Math.min(0.95, finiteCoord(chin.x))),
